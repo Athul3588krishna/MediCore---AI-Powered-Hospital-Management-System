@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables
+.env
+*.env.local
+
+# Python / AI Service
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+vectorstore/
+
+# Build outputs
+dist/
+build/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Uploads
+uploads/
