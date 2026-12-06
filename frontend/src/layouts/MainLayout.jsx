@@ -3,7 +3,7 @@ import { Activity, Calendar, FileText, LogOut, Receipt, Stethoscope, Bot } from 
 import { useAuth } from "../context/AuthContext";
 
 const navItems = [
-  { to: "/", label: "Dashboard", icon: Activity },
+  { to: "/dashboard", label: "Dashboard", icon: Activity },
   { to: "/doctors", label: "Doctors", icon: Stethoscope },
   { to: "/appointments", label: "Appointments", icon: Calendar },
   { to: "/records", label: "Records", icon: FileText },
