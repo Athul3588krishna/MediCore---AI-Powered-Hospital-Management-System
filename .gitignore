@@ -11,7 +11,10 @@ venv/
 .venv/
 __pycache__/
 *.py[cod]
-vectorstore/
+.pytest_cache/
+vectorstore/*.json
+vectorstore/*.npz
+vectorstore/chroma/
 
 # Build outputs
 dist/
