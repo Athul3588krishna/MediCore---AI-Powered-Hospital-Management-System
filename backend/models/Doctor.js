@@ -49,6 +49,11 @@ const doctorSchema = new mongoose.Schema(
             type: Boolean,
             default: true,
         },
+        isVerified: {
+            type: Boolean,
+            default: true,
+        },
+        blockedDates: [{ type: String, trim: true }],
     },
     { timestamps: true }
 );

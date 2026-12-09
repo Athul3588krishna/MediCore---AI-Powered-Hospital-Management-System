@@ -34,6 +34,29 @@ const appointmentSchema = new mongoose.Schema(
             type: String,
             trim: true,
         },
+        visitType: {
+            type: String,
+            enum: ["in_person", "video"],
+            default: "in_person",
+        },
+        meetingRoomId: {
+            type: String,
+            trim: true,
+        },
+        tokenNumber: {
+            type: Number,
+            min: 1,
+        },
+        noShowRisk: {
+            type: String,
+            enum: ["low", "medium", "high"],
+            default: "low",
+        },
+        rescheduleCount: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
     },
     { timestamps: true }
 );
