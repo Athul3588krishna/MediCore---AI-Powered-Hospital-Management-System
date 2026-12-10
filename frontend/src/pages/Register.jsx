@@ -18,12 +18,22 @@ export default function Register() {
   const [submitting, setSubmitting] = useState(false);
 
   const handleChange = (e) => {
-    setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+    const { name, value } = e.target;
+    if (name === "phone") {
+      const digitsOnly = value.replace(/\D/g, "").slice(0, 10);
+      setForm((prev) => ({ ...prev, phone: digitsOnly }));
+      return;
+    }
+    setForm((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    if (!/^\d{10}$/.test(form.phone)) {
+      setError("Please enter a valid 10-digit phone number.");
+      return;
+    }
     setSubmitting(true);
     try {
       await register(form);
@@ -56,7 +66,7 @@ export default function Register() {
               value={form.name}
               onChange={handleChange}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-              placeholder="Dr. John Doe"
+              placeholder="Enter full name"
             />
           </div>
           <div>
@@ -68,17 +78,22 @@ export default function Register() {
               value={form.email}
               onChange={handleChange}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-              placeholder="you@hospital.com"
+              placeholder="name@example.com"
             />
           </div>
           <div>
             <label className="mb-1 block text-sm font-medium text-slate-700">Phone</label>
             <input
+              type="tel"
               name="phone"
+              required
+              inputMode="numeric"
+              maxLength={10}
+              pattern="[0-9]{10}"
               value={form.phone}
               onChange={handleChange}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
-              placeholder="+91 98765 43210"
+              placeholder="10-digit mobile number"
             />
           </div>
           <div>

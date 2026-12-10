@@ -20,7 +20,7 @@ const features = [
   },
   {
     title: "Role-Based Access & Billing",
-    description: "Secure JWT portals for patients, doctors, and admins with integrated invoicing.",
+    description: "Dedicated portals for patients, doctors, and administrators with integrated invoicing.",
     icon: ShieldCheck,
   },
 ];
@@ -72,11 +72,11 @@ export default function Home() {
             AI-Powered Hospital Management System
           </span>
           <h1 className="mt-4 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
-            Smarter Care, Unified Hospital Operations
+            Hospital Operations, Organized in One Place
           </h1>
           <p className="mt-4 text-lg text-slate-600">
-            Manage patients, doctors, appointments, medical records, and billing in one place — backed by a
-            context-aware AI assistant.
+            Coordinate appointments, patient records, billing, and clinical staff from a single workspace with an
+            integrated hospital assistant.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             {user ? (
@@ -105,14 +105,19 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="mt-16 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-          {features.map(({ title, description, icon: Icon }) => (
-            <div key={title} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-              <div className="mb-4 inline-flex rounded-xl bg-teal-50 p-3 text-teal-700">
-                <Icon className="h-6 w-6" />
+        <div className="mx-auto mt-16 max-w-5xl divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white sm:grid sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+          {features.map(({ title, description, icon: Icon }, index) => (
+            <div
+              key={title}
+              className={`flex items-start gap-4 p-6 ${index >= 2 ? "sm:border-t sm:border-slate-200" : ""}`}
+            >
+              <div className="shrink-0 rounded-lg bg-teal-50 p-2.5 text-teal-700">
+                <Icon className="h-5 w-5" />
               </div>
-              <h2 className="font-semibold text-slate-900">{title}</h2>
-              <p className="mt-2 text-sm text-slate-600">{description}</p>
+              <div>
+                <h2 className="font-semibold text-slate-900">{title}</h2>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600">{description}</p>
+              </div>
             </div>
           ))}
         </div>

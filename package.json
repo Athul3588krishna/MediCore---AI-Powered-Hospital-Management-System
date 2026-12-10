@@ -1,0 +1,26 @@
+{
+  "name": "medicore---ai-powered-hospital-management-system",
+  "version": "1.0.0",
+  "description": "MediCore AI is a full-stack hospital management platform designed to simplify hospital operations through modern web technologies and Artificial Intelligence.",
+  "main": "index.js",
+  "scripts": {
+    "dev": "concurrently \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
+    "backend": "npm run dev --prefix backend",
+    "frontend": "npm run dev --prefix frontend",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Athul3588krishna/MediCore---AI-Powered-Hospital-Management-System.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Athul3588krishna/MediCore---AI-Powered-Hospital-Management-System/issues"
+  },
+  "homepage": "https://github.com/Athul3588krishna/MediCore---AI-Powered-Hospital-Management-System#readme",
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
