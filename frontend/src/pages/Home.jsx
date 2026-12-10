@@ -33,7 +33,7 @@ export default function Home() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6">
           <Link to="/" className="flex items-center gap-2 text-xl font-bold text-teal-700">
-            <Activity className="h-6 w-6" />
+            <Activity className="h-6 w-6 animate-heartbeat" />
             <span>MediCore AI</span>
           </Link>
 
