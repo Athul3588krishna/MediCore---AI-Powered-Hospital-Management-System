@@ -1,0 +1,87 @@
+{
+  "documents": {
+    "builtin-admissions_and_billing_policy": {
+      "doc_id": "builtin-admissions_and_billing_policy",
+      "filename": "admissions_and_billing_policy.md",
+      "chunks": 3,
+      "builtin": true,
+      "indexed_at": "2026-12-14T09:10:17.783167+00:00"
+    },
+    "builtin-departments_and_services": {
+      "doc_id": "builtin-departments_and_services",
+      "filename": "departments_and_services.md",
+      "chunks": 4,
+      "builtin": true,
+      "indexed_at": "2026-12-14T09:10:17.785313+00:00"
+    },
+    "builtin-hospital_overview_and_timings": {
+      "doc_id": "builtin-hospital_overview_and_timings",
+      "filename": "hospital_overview_and_timings.md",
+      "chunks": 3,
+      "builtin": true,
+      "indexed_at": "2026-12-14T09:10:17.787287+00:00"
+    }
+  },
+  "chunks": [
+    {
+      "chunk_id": "builtin-admissions_and_billing_policy#0",
+      "doc_id": "builtin-admissions_and_billing_policy",
+      "source": "admissions_and_billing_policy.md",
+      "text": "# MediCore Admissions, Records & Billing Policy\n\n## Documents Needed for Inpatient Admission\n- Valid government-issued photo ID (Aadhaar, Passport, or Driving License).\n- Doctor's admission advice or referral note.\n- Previous medical records, current medications list, and recent diagnostic reports.\n- Health insurance card / pre-authorization documents if applying for cashless coverage."
+    },
+    {
+      "chunk_id": "builtin-admissions_and_billing_policy#1",
+      "doc_id": "builtin-admissions_and_billing_policy",
+      "source": "admissions_and_billing_policy.md",
+      "text": "ic reports.\n- Health insurance card / pre-authorization documents if applying for cashless coverage.\n\n## Billing & Payment Policies\n- Consultation and diagnostic invoices are generated digitally in the MediCore Billing section.\n- Accepted payment methods: UPI, Credit/Debit Card, Online Banking, Cash at the billing counter, and approved Insurance plans.\n- Patients can pay pending invoices online directly from the Billing page or at the Ground Floor billing desk."
+    },
+    {
+      "chunk_id": "builtin-admissions_and_billing_policy#2",
+      "doc_id": "builtin-admissions_and_billing_policy",
+      "source": "admissions_and_billing_policy.md",
+      "text": "can pay pending invoices online directly from the Billing page or at the Ground Floor billing desk.\n\n## Electronic Medical Records (EMR)\n- After each completed consultation, diagnoses, prescriptions, and uploaded lab reports are available in the Medical Records section.\n- Appointments can be cancelled online before completion via the Appointments page."
+    },
+    {
+      "chunk_id": "builtin-departments_and_services#0",
+      "doc_id": "builtin-departments_and_services",
+      "source": "departments_and_services.md",
+      "text": "# MediCore Departments & Specialist Services"
+    },
+    {
+      "chunk_id": "builtin-departments_and_services#1",
+      "doc_id": "builtin-departments_and_services",
+      "source": "departments_and_services.md",
+      "text": "## Available Medical Departments\n- **Cardiology:** Preventive heart care, ECG, Echocardiography, stress testing, and hypertension management.\n- **Orthopedics:** Fracture care, sports injuries, arthroscopy, joint replacement, and spine rehabilitation.\n- **Pediatrics:** Child immunization, neonatal follow-ups, growth monitoring, and pediatric acute care.\n- **General Medicine:** Primary care, fever and infection workups, diabetes management, and routine health checkups.\n- **Dermatology:** Clinical skin, hair, and allergy consultations.\n- **Neurology:** Headache, migraine, epilepsy, and stroke reh"
+    },
+    {
+      "chunk_id": "builtin-departments_and_services#2",
+      "doc_id": "builtin-departments_and_services",
+      "source": "departments_and_services.md",
+      "text": "skin, hair, and allergy consultations.\n- **Neurology:** Headache, migraine, epilepsy, and stroke rehabilitation consultations."
+    },
+    {
+      "chunk_id": "builtin-departments_and_services#3",
+      "doc_id": "builtin-departments_and_services",
+      "source": "departments_and_services.md",
+      "text": "## Booking & Consultations\n- Patients can browse doctors, view qualifications and consultation fees, and book appointments online via the MediCore portal.\n- Standard consultation slots run between 9:00 AM and 5:30 PM.\n- Please arrive 15 minutes prior to your scheduled appointment time with any prior prescriptions or lab reports."
+    },
+    {
+      "chunk_id": "builtin-hospital_overview_and_timings#0",
+      "doc_id": "builtin-hospital_overview_and_timings",
+      "source": "hospital_overview_and_timings.md",
+      "text": "# MediCore Hospital Overview & Timings\n\n## General Hospital Hours\n- **Emergency & Trauma Care:** Open 24 hours a day, 7 days a week (including public holidays).\n- **Outpatient Department (OPD) Timings:** Monday to Saturday, 8:00 AM to 8:00 PM.\n- **Sunday OPD:** Emergency and Duty Physician consultations only, 9:00 AM to 1:00 PM."
+    },
+    {
+      "chunk_id": "builtin-hospital_overview_and_timings#1",
+      "doc_id": "builtin-hospital_overview_and_timings",
+      "source": "hospital_overview_and_timings.md",
+      "text": "M to 8:00 PM.\n- **Sunday OPD:** Emergency and Duty Physician consultations only, 9:00 AM to 1:00 PM.\n\n## Pharmacy & Diagnostic Laboratory\n- **24x7 Pharmacy:** Located on the Ground Floor near the main reception.\n- **Pathology & Blood Collection:** Daily 7:00 AM to 7:00 PM (fasting samples accepted from 7:00 AM).\n- **Radiology (X-Ray, Ultrasound, CT, MRI):** 8:00 AM to 9:00 PM daily; emergency scans available 24/7."
+    },
+    {
+      "chunk_id": "builtin-hospital_overview_and_timings#2",
+      "doc_id": "builtin-hospital_overview_and_timings",
+      "source": "hospital_overview_and_timings.md",
+      "text": "*Radiology (X-Ray, Ultrasound, CT, MRI):** 8:00 AM to 9:00 PM daily; emergency scans available 24/7.\n\n## Visiting Hours & Patient Support\n- **General Ward Visiting Hours:** 4:00 PM to 7:00 PM daily (maximum 2 visitors per patient).\n- **ICU Visiting Hours:** 11:00 AM to 12:00 PM and 5:00 PM to 6:00 PM (one immediate family member at a time).\n- **Appointment Desk:** Ground Floor Reception or online through the MediCore AI Appointments portal."
+    }
+  ]
+}
