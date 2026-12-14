@@ -1,22 +1,26 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { Activity } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
 export default function Login() {
-  const { login } = useAuth();
+  const { user, login } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  if (user) {
+    return <Navigate to={user.role === "doctor" ? "/doctor" : "/dashboard"} replace />;
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
     setSubmitting(true);
     try {
-      await login(email, password);
+      await login(email, password, "main");
       navigate("/dashboard");
     } catch (err) {
       setError(err.response?.data?.message || "Login failed");
@@ -28,12 +32,18 @@ export default function Login() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <div className="mb-6 flex items-center gap-2 text-teal-700">
-          <Activity className="h-7 w-7" />
-          <h1 className="text-2xl font-bold">MediCore AI</h1>
+        <div className="mb-6 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-teal-700">
+            <Activity className="h-7 w-7" />
+            <h1 className="text-2xl font-bold">MediCore AI</h1>
+          </div>
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+            Patient & Admin
+          </span>
         </div>
+
         <h2 className="mb-1 text-lg font-semibold text-slate-900">Sign in to your account</h2>
-        <p className="mb-6 text-sm text-slate-500">Access patient, doctor, and hospital tools.</p>
+        <p className="mb-6 text-sm text-slate-500">Access appointments, medical records, and billing.</p>
 
         {error && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
@@ -69,12 +79,20 @@ export default function Login() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-600">
-          Don&apos;t have an account?{" "}
-          <Link to="/register" className="font-medium text-teal-700 hover:underline">
-            Register
-          </Link>
-        </p>
+        <div className="mt-6 space-y-2 border-t border-slate-100 pt-4 text-center text-sm text-slate-600">
+          <p>
+            Don&apos;t have a patient account?{" "}
+            <Link to="/register" className="font-medium text-teal-700 hover:underline">
+              Register
+            </Link>
+          </p>
+          <p className="text-xs text-slate-500">
+            Are you a Doctor?{" "}
+            <Link to="/doctor/login" className="font-semibold text-teal-700 hover:underline">
+              Sign in at the Doctor Portal
+            </Link>
+          </p>
+        </div>
       </div>
     </div>
   );
