@@ -11,7 +11,7 @@ The system provides centralized management of patients, doctors, appointments, m
 
 MediCore AI aims to digitize hospital operations by providing a unified platform for patients, doctors, and administrators.
 
-The application combines the MERN stack with AI and RAG technology to provide intelligent, context-aware assistance using hospital-related documents.
+The application combines the MERN stack with a Python FastAPI RAG service to provide intelligent, context-aware assistance using hospital documents.
 
 ## 🎯 Objectives
 
@@ -25,36 +25,28 @@ The application combines the MERN stack with AI and RAG technology to provide in
 
 ## ✨ Key Features
 
-### 1. Authentication & Patient Management
-- Secure user registration and login.
-- JWT-based authentication.
-- Role-based access control.
-- Patient profile management.
-- Medical history management.
+### 1. Authentication, Governance & Role-Based Portals
+- Separate login & registration portals: Patient/Admin (`/login`, `/register`) and Doctor Portal (`/doctor/login`, `/doctor/register`).
+- Dedicated Doctor Workspace (`/doctor`) and Admin Analytics & Governance Console (`/admin`).
+- JWT-based authentication, strict RBAC (`patient`, `doctor`, `admin`), doctor credential verification, and clinical/financial `AuditLog` tracking.
 
-### 2. Doctor & Appointment Management
-- Doctor profile management.
-- Doctor specialization management.
-- Appointment scheduling.
-- Appointment booking and cancellation.
-- Doctor availability management.
+### 2. Smart Scheduling, Live Queue & Teleconsultation
+- Doctor directory with verified badges, specialization/availability filters, weekly schedules, and leave/blocked dates.
+- Dynamic schedule-synced slot picker with conflict prevention, rescheduling, no-show risk estimation, and sequential OPD token numbers.
+- Real-time OPD queue updates over WebSockets (`/ws`) + SSE (`/api/events/stream`) and integrated Jitsi video teleconsultation rooms.
 
-### 3. Medical Records & Billing
-- Electronic Medical Records (EMR).
-- Medical report uploads.
-- Prescription management.
-- Lab report management.
-- Invoice generation.
-- Billing history.
+### 3. Clinical EMR, Protected Lab Reports & Billing
+- One-click consultation completion (`complete-consultation`) creating linked EMR, itemized consultation invoice, and post-visit follow-up recall.
+- Protected JWT-authenticated lab report downloads, downloadable PDF prescriptions (`/api/records/:id/pdf`), and PDF invoice receipts (`/api/invoices/:id/pdf`).
+- Role-enforced payment validation (`UPI`, `Card`, `Online` for patients; `Cash`, `Insurance` for staff).
 
-### 4. AI Assistant & RAG Integration
-- AI-powered hospital information chatbot.
-- Hospital document processing.
-- PDF text extraction.
-- Text chunking and embedding generation.
-- Vector database integration.
-- Semantic document retrieval.
-- Context-aware AI responses.
+### 4. Healthcare CRM & Patient Engagement
+- Public callback & checkup inquiry capture (`/crm/leads`) feeding an interactive Lead Conversion Pipeline (`new → contacted → booked → converted`).
+- Post-visit follow-up recalls, patient satisfaction ratings with AI sentiment escalation, and threaded support/grievance ticketing (`/support`, `/crm`, `/doctor/crm`).
+
+### 5. Multimodal & Agentic AI Assistant
+- FastAPI RAG chatbot supporting `PDF`/`TXT`/`MD` document ingestion, conversational query expansion, live hospital context, and optional Gemini semantic embeddings (`ENABLE_SEMANTIC_EMBEDDINGS=true`) + hybrid TF-IDF retrieval.
+- AI Symptom-to-Department Triage with matched doctor recommendations, Doctor pre-consultation patient history briefing, Patient-friendly medical record explainer (English & Manglish), and CRM sentiment/urgency classifier.
 
 ## 🛠️ Technology Stack
 
@@ -69,11 +61,12 @@ The application combines the MERN stack with AI and RAG technology to provide in
 | Mongoose | ODM |
 | JWT | Authentication |
 | bcryptjs | Password hashing |
+| Multer | Lab report & document uploads |
 | Python | AI service |
 | FastAPI | AI backend |
-| LangChain | RAG pipeline |
-| Gemini API | Large Language Model |
-| ChromaDB | Vector database |
+| Hybrid TF-IDF Vector Store | Local document chunk retrieval |
+| Gemini API | Large Language Model (`google-genai`) |
+| PyPDF | PDF text extraction |
 
 ## 🏗️ System Architecture
 
@@ -85,20 +78,14 @@ The application combines the MERN stack with AI and RAG technology to provide in
              Axios / REST
                    |
           Node.js + Express
-                   |
-              MongoDB
-                   |
-          Python + FastAPI
-                   |
-             RAG Pipeline
-                   |
-        Document Embeddings
-                   |
-               ChromaDB
-                   |
-              Gemini API
-                   |
-             AI Response
+             /           \
+        MongoDB     Python + FastAPI
+                          |
+                     RAG Pipeline
+                          |
+                 Chunking & Vector Store
+                          |
+                Gemini API / Grounded QA
 ```
 
 ## 📂 Project Structure
@@ -107,15 +94,12 @@ The application combines the MERN stack with AI and RAG technology to provide in
 medicore-ai/
 │
 ├── frontend/
-│   ├── public/
 │   ├── src/
 │   │   ├── components/
 │   │   ├── pages/
 │   │   ├── layouts/
 │   │   ├── services/
-│   │   ├── hooks/
 │   │   ├── context/
-│   │   ├── assets/
 │   │   └── App.jsx
 │   └── package.json
 │
@@ -125,16 +109,19 @@ medicore-ai/
 │   ├── middleware/
 │   ├── models/
 │   ├── routes/
-│   ├── services/
 │   ├── utils/
+│   ├── tests/
+│   ├── seed.js
 │   ├── server.js
 │   └── package.json
 │
 ├── ai-service/
 │   ├── app/
-│   ├── rag/
+│   ├── documents/
 │   ├── embeddings/
+│   ├── rag/
 │   ├── vectorstore/
+│   ├── tests/
 │   ├── main.py
 │   └── requirements.txt
 │
@@ -146,40 +133,34 @@ medicore-ai/
 
 ### Prerequisites
 
-- Node.js
+- Node.js (v20+)
 - npm
 - MongoDB
-- Python
+- Python (3.11+)
 - Git
 
-### 1. Clone Repository
-
-```bash
-git clone <your-repository-url>
-cd medicore-ai
-```
-
-### 2. Frontend Setup
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-### 3. Backend Setup
+### 1. Backend Setup
 
 ```bash
 cd backend
 npm install
+cp .env.example .env
 ```
 
-Create a `.env` file:
+Update `backend/.env`:
 
 ```env
 PORT=5000
-MONGO_URI=your_mongodb_connection_string
+MONGO_URI=mongodb://localhost:27017/medicore_ai
 JWT_SECRET=your_secret_key
+JWT_EXPIRES_IN=7d
+AI_SERVICE_URL=http://localhost:8000
+```
+
+Seed demo data (optional, requires MongoDB running):
+
+```bash
+npm run seed
 ```
 
 Start backend:
@@ -188,59 +169,46 @@ Start backend:
 npm run dev
 ```
 
-### 4. AI Service Setup
+### 2. AI Service Setup
 
 ```bash
 cd ai-service
-python -m venv venv
-```
-
-Activate the virtual environment and install dependencies:
-
-```bash
 pip install -r requirements.txt
+cp .env.example .env
 ```
 
-Start the AI service:
+Start the AI service on port `8000`:
 
 ```bash
-uvicorn main:app --reload
+uvicorn main:app --reload --port 8000
 ```
 
-## 🔐 Security
+*(Set `GEMINI_API_KEY` in `ai-service/.env` to enable Gemini generative answers; otherwise the service uses grounded extractive retrieval automatically.)*
 
-- JWT-based authentication.
-- Password hashing.
-- Role-based authorization.
-- Protected API endpoints.
-- Environment variable configuration.
-- Secure access to patient information.
+### 3. Frontend Setup
 
-## 📈 Future Enhancements
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-- Online payment integration.
-- Email and SMS notifications.
-- Advanced analytics dashboard.
-- Hospital branch management.
-- AI-assisted hospital document search.
-- Appointment reminders.
+## 🧪 Running Tests
 
-## 👨‍💻 Project Information
+```bash
+# Backend API tests
+cd backend
+npm test
 
-**Project Name:** MediCore AI
+# AI Service RAG tests
+cd ai-service
+python -m pytest
 
-**Category:** Full Stack Web Application
-
-**Domain:** Healthcare Technology
-
-**Architecture:** MERN Stack + AI + RAG
-
-**Development Type:** Individual Academic / Placement Portfolio Project
+# Frontend production build check
+cd frontend
+npm run build
+```
 
 ## ⚠️ Disclaimer
 
 MediCore AI is an educational and portfolio project. It is not intended to replace professional medical advice, diagnosis, or treatment. AI-generated information is intended for hospital administrative and informational assistance only.
-
----
-
-**Built with ❤️ using MERN Stack and Artificial Intelligence.**
