@@ -254,6 +254,9 @@ describe("MediCore Backend API", () => {
 
         stub(Patient, "findById", async () => ({ _id: PATIENT_PROFILE_ID }));
         stub(Doctor, "findOne", async () => ({ _id: DOCTOR_PROFILE_ID }));
+        stub(Appointment, "find", () => ({
+            select: async () => [{ patient: PATIENT_PROFILE_ID }],
+        }));
         stub(MedicalRecord, "create", async (payload) => ({
             _id: "507f1f77bcf86cd799439061",
             ...payload,
@@ -601,5 +604,135 @@ describe("MediCore Backend API", () => {
         assert.equal(triageRes.status, 200);
         const triageBody = await triageRes.json();
         assert.ok(triageBody.recommended_departments.includes("Cardiology"));
+    });
+
+    it("Doctor registration defaults to unverified and strict mode blocks bookings until Admin approves", async () => {
+        stub(User, "findOne", async () => null);
+        stub(User, "create", async (payload) => ({ _id: DOCTOR_USER_ID, ...payload }));
+        let createdDoctorPayload = null;
+        stub(Doctor, "create", async (payload) => {
+            createdDoctorPayload = payload;
+            return { _id: DOCTOR_PROFILE_ID, ...payload };
+        });
+
+        const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: "Dr. New",
+                email: "drnew@test.com",
+                password: "Password@123",
+                role: "doctor",
+                specialization: "Dermatology",
+            }),
+        });
+        assert.equal(regRes.status, 201);
+        assert.equal(createdDoctorPayload.isVerified, false);
+
+        // Unverified doctor blocked from appointment booking & slots
+        stub(User, "findById", async (id) => usersById[id] || null);
+        stub(Patient, "findOne", async () => ({ _id: PATIENT_PROFILE_ID }));
+        stub(Doctor, "findById", async () => ({
+            _id: DOCTOR_PROFILE_ID,
+            isAvailable: true,
+            isVerified: false,
+            availability: [],
+        }));
+
+        const slotsBlocked = await fetch(`${baseUrl}/api/appointments/slots?doctorId=${DOCTOR_PROFILE_ID}&date=2027-01-04`, {
+            headers: { Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}` },
+        });
+        assert.equal(slotsBlocked.status, 403);
+
+        const bookBlocked = await fetch(`${baseUrl}/api/appointments`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}`,
+            },
+            body: JSON.stringify({ doctorId: DOCTOR_PROFILE_ID, date: "2027-01-04", timeSlot: "10:00 AM" }),
+        });
+        assert.equal(bookBlocked.status, 403);
+
+        // Public GET /api/doctors filters strictly to isVerified: true
+        let capturedDoctorFilter = null;
+        stub(Doctor, "find", (filter) => {
+            capturedDoctorFilter = filter;
+            return { populate: async () => [] };
+        });
+        const listRes = await fetch(`${baseUrl}/api/doctors`);
+        assert.equal(listRes.status, 200);
+        assert.equal(capturedDoctorFilter.isVerified, true);
+
+        // Admin approves the doctor
+        let savedVerifiedState = false;
+        stub(Doctor, "findById", () => ({
+            populate: async () => ({
+                _id: DOCTOR_PROFILE_ID,
+                isVerified: false,
+                user: { name: "Dr. New", email: "drnew@test.com" },
+                save: async function () {
+                    savedVerifiedState = this.isVerified;
+                    return this;
+                },
+            }),
+        }));
+        const approveRes = await fetch(`${baseUrl}/api/admin/doctors/${DOCTOR_PROFILE_ID}/verify`, {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(ADMIN_USER_ID)}`,
+            },
+            body: JSON.stringify({ isVerified: true }),
+        });
+        assert.equal(approveRes.status, 200);
+        assert.equal(savedVerifiedState, true);
+    });
+
+    it("Doctor patient directory, records, and AI briefing are restricted to booked patients only", async () => {
+        stub(User, "findById", async (id) => usersById[id] || null);
+        stub(Doctor, "findOne", async () => ({ _id: DOCTOR_PROFILE_ID }));
+        stub(Appointment, "find", () => ({
+            select: async () => [{ patient: PATIENT_PROFILE_ID }],
+        }));
+
+        let capturedPatientFilter = null;
+        stub(Patient, "find", (filter) => {
+            capturedPatientFilter = filter;
+            return {
+                populate: () => ({
+                    sort: async () => [{ _id: PATIENT_PROFILE_ID, user: { name: "Rahul" } }],
+                }),
+            };
+        });
+
+        const dirRes = await fetch(`${baseUrl}/api/patients`, {
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(dirRes.status, 200);
+        assert.deepEqual(capturedPatientFilter._id.$in, [PATIENT_PROFILE_ID]);
+
+        // Accessing an unbooked patient profile/records/AI briefing returns 403
+        stub(Patient, "findById", (id) => {
+            const doc = { _id: id, user: { _id: OTHER_PATIENT_USER_ID, name: "Priya" } };
+            doc.populate = async () => doc;
+            return doc;
+        });
+
+        const unbookedPatientRes = await fetch(`${baseUrl}/api/patients/${OTHER_PATIENT_PROFILE_ID}`, {
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(unbookedPatientRes.status, 403);
+
+        const unbookedRecordsRes = await fetch(`${baseUrl}/api/records/patient/${OTHER_PATIENT_PROFILE_ID}`, {
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(unbookedRecordsRes.status, 403);
+
+        const unbookedAiRes = await fetch(`${baseUrl}/api/ai/summarize-patient/${OTHER_PATIENT_PROFILE_ID}`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(unbookedAiRes.status, 403);
     });
 });

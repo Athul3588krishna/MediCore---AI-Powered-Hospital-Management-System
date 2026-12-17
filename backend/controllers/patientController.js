@@ -1,5 +1,6 @@
 const Patient = require("../models/Patient");
 const { assertValidObjectId } = require("../utils/validators");
+const { getDoctorBookedPatientIds, assertDoctorHasPatientBooking } = require("../utils/doctorScope");
 
 const ALLOWED_PATIENT_FIELDS = [
     "dateOfBirth",
@@ -20,10 +21,19 @@ const applyPatientUpdates = (patient, body) => {
 };
 
 /**
- * List all patients (admin/doctor only), with optional search filter.
+ * List patients (all for admin; scoped to booked patients for doctors).
  */
 const getPatients = async (req, res) => {
-    let patients = await Patient.find().populate("user", "name email phone").sort({ createdAt: -1 });
+    const filter = {};
+    if (req.user.role === "doctor") {
+        const { bookedPatientIds } = await getDoctorBookedPatientIds(req.user._id);
+        if (bookedPatientIds.length === 0) {
+            return res.json([]);
+        }
+        filter._id = { $in: bookedPatientIds };
+    }
+
+    let patients = await Patient.find(filter).populate("user", "name email phone").sort({ createdAt: -1 });
     if (req.query.search) {
         const q = String(req.query.search).trim().toLowerCase();
         patients = patients.filter(
@@ -62,7 +72,7 @@ const updateMyPatientProfile = async (req, res) => {
 };
 
 /**
- * Get a patient profile by ID (patient can only view their own profile).
+ * Get a patient profile by ID (scoped to own profile for patients, booked patients for doctors).
  */
 const getPatientById = async (req, res) => {
     assertValidObjectId(req.params.id, "patient ID");
@@ -74,12 +84,15 @@ const getPatientById = async (req, res) => {
     if (req.user.role === "patient" && patient.user._id.toString() !== req.user._id.toString()) {
         return res.status(403).json({ message: "Forbidden" });
     }
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, patient._id);
+    }
 
     res.json(patient);
 };
 
 /**
- * Update a patient profile.
+ * Update a patient profile (scoped to own profile for patients, booked patients for doctors).
  */
 const updatePatient = async (req, res) => {
     assertValidObjectId(req.params.id, "patient ID");
@@ -90,6 +103,9 @@ const updatePatient = async (req, res) => {
 
     if (req.user.role === "patient" && patient.user.toString() !== req.user._id.toString()) {
         return res.status(403).json({ message: "Forbidden" });
+    }
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, patient._id);
     }
 
     applyPatientUpdates(patient, req.body);

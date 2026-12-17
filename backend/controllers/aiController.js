@@ -5,6 +5,7 @@ const Invoice = require("../models/Invoice");
 const MedicalRecord = require("../models/MedicalRecord");
 const { assertValidObjectId } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
+const { assertDoctorHasPatientBooking } = require("../utils/doctorScope");
 
 const getAiBaseUrl = () => (process.env.AI_SERVICE_URL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -29,7 +30,7 @@ const parseJsonSafe = async (response) => {
 const buildLivePortalContext = async (user) => {
     try {
         if (!Doctor.db || Doctor.db.readyState !== 1) return {};
-        const doctors = await Doctor.find({ isAvailable: true }).populate("user", "name").limit(8);
+        const doctors = await Doctor.find({ isAvailable: true, isVerified: true }).populate("user", "name").limit(8);
         const context = {
             available_doctors: doctors.map((d) => ({
                 id: String(d._id),
@@ -179,6 +180,7 @@ const triageSymptoms = async (req, res) => {
             const deptsRegex = triageResult.recommended_departments.map((d) => new RegExp(d, "i"));
             matchedDoctors = await Doctor.find({
                 isAvailable: true,
+                isVerified: true,
                 specialization: { $in: deptsRegex },
             })
                 .populate("user", "name email")
@@ -196,6 +198,9 @@ const triageSymptoms = async (req, res) => {
  */
 const summarizePatient = async (req, res) => {
     assertValidObjectId(req.params.patientId, "patient ID");
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, req.params.patientId);
+    }
     const patient = await Patient.findById(req.params.patientId).populate("user", "name");
     if (!patient) {
         return res.status(404).json({ message: "Patient not found" });
@@ -277,6 +282,8 @@ const explainRecord = async (req, res) => {
         if (!patient || record.patient.toString() !== patient._id.toString()) {
             return res.status(403).json({ message: "Forbidden: cannot access another patient's record" });
         }
+    } else if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, record.patient);
     }
 
     const language = (req.body?.language || "english").toLowerCase();

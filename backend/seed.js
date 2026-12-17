@@ -95,6 +95,19 @@ const runSeed = async () => {
                 { day: "Tuesday", startTime: "09:00", endTime: "17:00" },
                 { day: "Friday", startTime: "09:00", endTime: "17:00" },
             ],
+            isVerified: true,
+        },
+        {
+            name: "Dr. Karthik Pillai",
+            email: "karthik.pillai@medicore.com",
+            phone: "+91 90000 10005",
+            specialization: "Dermatology",
+            qualification: "MBBS, MD (Dermatology)",
+            experienceYears: 4,
+            consultationFee: 500,
+            bio: "Skin and allergy specialist awaiting admin onboarding approval.",
+            availability: [{ day: "Wednesday", startTime: "10:00", endTime: "14:00" }],
+            isVerified: false,
         },
     ];
 
@@ -118,6 +131,7 @@ const runSeed = async () => {
                 bio: item.bio,
                 availability: item.availability,
                 isAvailable: true,
+                isVerified: item.isVerified !== undefined ? item.isVerified : true,
             });
         }
         doctors.push(doctor);

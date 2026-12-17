@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { FileText, Sparkles } from "lucide-react";
 import api from "../services/api";
+import { useAuth } from "../context/AuthContext";
 
 export default function Patients() {
+  const { user } = useAuth();
+  const isDoctor = user?.role === "doctor";
   const location = useLocation();
   const recordsBase = location.pathname.startsWith("/doctor") ? "/doctor/records" : "/records";
   const [patients, setPatients] = useState([]);
@@ -37,9 +40,11 @@ export default function Patients() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Patients</h1>
+          <h1 className="text-2xl font-bold text-slate-900">{isDoctor ? "My Booked Patients" : "Patients"}</h1>
           <p className="text-sm text-slate-500">
-            View registered patients, medical backgrounds, AI clinical briefings, and EMR records.
+            {isDoctor
+              ? "Patients who have booked appointments with you — review histories, AI briefings, and EMR records."
+              : "View registered patients, medical backgrounds, AI clinical briefings, and EMR records."}
           </p>
         </div>
         <input
@@ -55,7 +60,7 @@ export default function Patients() {
         <p className="text-sm text-slate-500">Loading patients...</p>
       ) : patients.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          No patients found.
+          {isDoctor ? "No patients have booked appointments with you yet." : "No patients found."}
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

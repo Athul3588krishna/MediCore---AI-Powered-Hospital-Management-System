@@ -51,7 +51,7 @@ const doctorSchema = new mongoose.Schema(
         },
         isVerified: {
             type: Boolean,
-            default: true,
+            default: false,
         },
         blockedDates: [{ type: String, trim: true }],
     },

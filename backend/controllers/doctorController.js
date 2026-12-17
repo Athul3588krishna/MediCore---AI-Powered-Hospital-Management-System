@@ -9,6 +9,10 @@ const { assertValidObjectId, escapeRegex } = require("../utils/validators");
  */
 const getDoctors = async (req, res) => {
     const filter = {};
+    const allowUnverified = req.user?.role === "admin" && req.query.includeUnverified === "true";
+    if (!allowUnverified) {
+        filter.isVerified = true;
+    }
     if (req.query.specialization) {
         filter.specialization = new RegExp(escapeRegex(req.query.specialization), "i");
     }
@@ -51,13 +55,16 @@ const getDoctorDashboard = async (req, res) => {
         return res.status(404).json({ message: "Doctor profile not found" });
     }
 
-    const [appointments, recordsCount, patientsCount] = await Promise.all([
+    const [appointments, recordsCount] = await Promise.all([
         Appointment.find({ doctor: doctor._id })
             .populate({ path: "patient", populate: { path: "user", select: "name email phone" } })
             .sort({ date: -1 }),
         MedicalRecord.countDocuments({ doctor: doctor._id }),
-        Patient.countDocuments(),
     ]);
+
+    const bookedPatientIds = new Set(
+        appointments.map((a) => String(a.patient?._id || a.patient)).filter(Boolean)
+    );
 
     const stats = {
         totalAppointments: appointments.length,
@@ -65,7 +72,7 @@ const getDoctorDashboard = async (req, res) => {
         confirmed: appointments.filter((a) => a.status === "confirmed").length,
         completed: appointments.filter((a) => a.status === "completed").length,
         recordsCreated: recordsCount,
-        patientsCount,
+        patientsCount: bookedPatientIds.size,
     };
 
     res.json({ doctor, stats, appointments: appointments.slice(0, 20) });
@@ -79,6 +86,10 @@ const getDoctorById = async (req, res) => {
     const doctor = await Doctor.findById(req.params.id).populate("user", "name email phone");
     if (!doctor) {
         return res.status(404).json({ message: "Doctor not found" });
+    }
+    const isOwner = req.user && doctor.user && String(doctor.user._id || doctor.user) === String(req.user._id);
+    if (doctor.isVerified === false && req.user?.role !== "admin" && !isOwner) {
+        return res.status(403).json({ message: "Doctor profile is pending admin verification" });
     }
     res.json(doctor);
 };

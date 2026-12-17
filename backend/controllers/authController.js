@@ -55,6 +55,7 @@ const register = async (req, res) => {
             user: user._id,
             specialization: (specialization && String(specialization).trim()) || "General Medicine",
             consultationFee: consultationFee !== undefined ? Number(consultationFee) : 500,
+            isVerified: false,
         });
     }
 

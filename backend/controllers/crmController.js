@@ -7,6 +7,7 @@ const Doctor = require("../models/Doctor");
 const { assertValidObjectId } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
 const { broadcastEvent } = require("../utils/realtimeHub");
+const { assertDoctorHasPatientBooking } = require("../utils/doctorScope");
 
 const getAiBaseUrl = () => (process.env.AI_SERVICE_URL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -158,7 +159,8 @@ const getFollowUps = async (req, res) => {
         filter.patient = patient._id;
     } else if (req.user.role === "doctor") {
         const doctor = await Doctor.findOne({ user: req.user._id });
-        if (doctor) filter.doctor = doctor._id;
+        if (!doctor) return res.json([]);
+        filter.doctor = doctor._id;
     }
 
     const followUps = await FollowUp.find(filter)
@@ -176,9 +178,11 @@ const createFollowUp = async (req, res) => {
     }
 
     let resolvedDoctorId = doctorId;
-    if (req.user.role === "doctor" && !resolvedDoctorId) {
-        const doc = await Doctor.findOne({ user: req.user._id });
-        resolvedDoctorId = doc?._id;
+    if (req.user.role === "doctor") {
+        const { doctor } = await assertDoctorHasPatientBooking(req.user._id, patientId);
+        if (!resolvedDoctorId) {
+            resolvedDoctorId = doctor._id;
+        }
     }
 
     const followUp = await FollowUp.create({

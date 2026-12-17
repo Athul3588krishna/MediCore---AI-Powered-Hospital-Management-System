@@ -34,4 +34,25 @@ const authorize = (...roles) => (req, res, next) => {
     next();
 };
 
-module.exports = { protect, authorize };
+/**
+ * Attach req.user when a valid bearer token is provided, without rejecting anonymous requests.
+ */
+const optionalProtect = async (req, res, next) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        return next();
+    }
+    const token = authHeader.split(" ")[1];
+    try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const user = await User.findById(decoded.id);
+        if (user) {
+            req.user = user;
+        }
+    } catch {
+        // Ignore invalid optional tokens for public endpoints
+    }
+    next();
+};
+
+module.exports = { protect, authorize, optionalProtect };

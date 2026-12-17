@@ -6,6 +6,7 @@ const Patient = require("../models/Patient");
 const { assertValidObjectId } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
 const { generatePrescriptionPdf } = require("../utils/pdfGenerator");
+const { assertDoctorHasPatientBooking } = require("../utils/doctorScope");
 
 const LAB_REPORTS_DIR = path.resolve(__dirname, "..", "uploads", "lab-reports");
 
@@ -28,6 +29,7 @@ const getRecords = async (req, res) => {
     } else if (req.user.role === "doctor") {
         if (req.query.patientId) {
             assertValidObjectId(req.query.patientId, "patient ID");
+            await assertDoctorHasPatientBooking(req.user._id, req.query.patientId);
             filter.patient = req.query.patientId;
         } else {
             const doctor = await Doctor.findOne({ user: req.user._id });
@@ -61,10 +63,7 @@ const createRecord = async (req, res) => {
 
     let doctorId = req.body.doctorId;
     if (req.user.role === "doctor") {
-        const doctor = await Doctor.findOne({ user: req.user._id });
-        if (!doctor) {
-            return res.status(404).json({ message: "Doctor profile not found" });
-        }
+        const { doctor } = await assertDoctorHasPatientBooking(req.user._id, patientId);
         doctorId = doctor._id;
     } else {
         assertValidObjectId(doctorId, "doctor ID");
@@ -115,6 +114,9 @@ const updateRecord = async (req, res) => {
     if (!record) {
         return res.status(404).json({ message: "Medical record not found" });
     }
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, record.patient);
+    }
 
     if (req.user.role === "doctor") {
         const doctor = await Doctor.findOne({ user: req.user._id });
@@ -164,6 +166,9 @@ const getPatientRecords = async (req, res) => {
     if (req.user.role === "patient" && patient.user.toString() !== req.user._id.toString()) {
         return res.status(403).json({ message: "Forbidden" });
     }
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, patient._id);
+    }
 
     const records = await populateRecord(MedicalRecord.find({ patient: req.params.patientId })).sort({
         createdAt: -1,
@@ -187,6 +192,9 @@ const addLabReport = async (req, res) => {
     const record = await MedicalRecord.findById(req.params.id);
     if (!record) {
         return res.status(404).json({ message: "Medical record not found" });
+    }
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, record.patient);
     }
 
     const title = (req.body.title && String(req.body.title).trim()) || req.file?.originalname;
@@ -239,6 +247,8 @@ const downloadLabReportFile = async (req, res) => {
         if (!patient || record.patient.toString() !== patient._id.toString()) {
             return res.status(403).json({ message: "Forbidden: cannot access another patient's lab report" });
         }
+    } else if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, record.patient);
     }
 
     const report = record.labReports?.[idx];
@@ -279,6 +289,9 @@ const downloadRecordPdf = async (req, res) => {
         if (!patient || recordPatientId !== patient._id.toString()) {
             return res.status(403).json({ message: "Forbidden: cannot export another patient's record" });
         }
+    } else if (req.user.role === "doctor") {
+        const recordPatientId = record.patient?._id ? record.patient._id.toString() : String(record.patient);
+        await assertDoctorHasPatientBooking(req.user._id, recordPatientId);
     }
 
     const pdfBuffer = generatePrescriptionPdf(record);

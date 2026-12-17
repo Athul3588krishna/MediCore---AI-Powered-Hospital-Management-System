@@ -139,29 +139,48 @@ export default function AdminDashboard() {
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="mb-3 flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5 text-teal-700" />
-          <h2 className="font-semibold text-slate-900">Doctor Credential Verification</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-teal-700" />
+            <h2 className="font-semibold text-slate-900">Doctor Credential Verification</h2>
+          </div>
+          <span className="text-xs text-slate-500">
+            {doctors.filter((d) => !d.isVerified).length} pending approval
+          </span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {doctors.map((d) => (
-            <div key={d._id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm">
-              <div>
-                <p className="font-medium text-slate-900">{d.name}</p>
-                <p className="text-xs text-slate-500">{d.specialization} • ₹{d.consultationFee}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => toggleVerify(d._id, d.isVerified)}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
-                  d.isVerified ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+          {[...doctors]
+            .sort((a, b) => Number(a.isVerified) - Number(b.isVerified))
+            .map((d) => (
+              <div
+                key={d._id}
+                className={`flex items-center justify-between rounded-lg border p-3 text-sm ${
+                  d.isVerified ? "border-slate-100 bg-slate-50" : "border-amber-300 bg-amber-50/50"
                 }`}
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {d.isVerified ? "Verified" : "Verify"}
-              </button>
-            </div>
-          ))}
+                <div>
+                  <p className="font-medium text-slate-900">{d.name}</p>
+                  <p className="text-xs text-slate-500">
+                    {d.specialization} • ₹{d.consultationFee}
+                  </p>
+                  {!d.isVerified && (
+                    <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                      Pending Approval
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleVerify(d._id, d.isVerified)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    d.isVerified ? "bg-emerald-50 text-emerald-700" : "bg-amber-600 text-white hover:bg-amber-700"
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {d.isVerified ? "Verified" : "Approve"}
+                </button>
+              </div>
+            ))}
         </div>
       </div>
 

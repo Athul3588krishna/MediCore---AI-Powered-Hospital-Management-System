@@ -37,6 +37,9 @@ const getAvailableSlots = async (req, res) => {
     if (!doctor) {
         return res.status(404).json({ message: "Doctor not found" });
     }
+    if (doctor.isVerified === false) {
+        return res.status(403).json({ message: "Selected doctor is pending admin verification" });
+    }
 
     const existing = await Appointment.find({
         doctor: doctorId,
@@ -157,6 +160,9 @@ const createAppointment = async (req, res) => {
     const doctor = await Doctor.findById(doctorId);
     if (!doctor) {
         return res.status(404).json({ message: "Doctor not found" });
+    }
+    if (doctor.isVerified === false) {
+        return res.status(403).json({ message: "Selected doctor is pending admin verification" });
     }
     if (!doctor.isAvailable) {
         return res.status(400).json({ message: "Selected doctor is currently unavailable" });

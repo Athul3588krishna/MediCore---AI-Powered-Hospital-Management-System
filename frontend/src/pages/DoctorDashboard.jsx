@@ -111,6 +111,14 @@ export default function DoctorDashboard() {
         </div>
       </div>
 
+      {doctor && doctor.isVerified === false && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-sm text-amber-900">
+          <span className="font-semibold">Pending Admin Approval:</span> Your doctor profile is hidden from the patient
+          directory and cannot receive bookings until an Administrator verifies your credentials. You can configure your
+          profile and schedule in the meantime.
+        </div>
+      )}
+
       {feedback && <div className="rounded-lg bg-teal-50 px-4 py-2.5 text-sm text-teal-800">{feedback}</div>}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -253,9 +261,9 @@ export default function DoctorDashboard() {
             <Users className="h-6 w-6" />
           </div>
           <div>
-            <h3 className="font-semibold text-slate-900">Patient Directory & Records</h3>
+            <h3 className="font-semibold text-slate-900">Booked Patients & Records</h3>
             <p className="text-sm text-slate-500">
-              {stats.patientsCount} registered patients — review histories, write prescriptions, or attach lab reports.
+              {stats.patientsCount} booked patients — review histories, AI briefings, prescriptions, or attach lab reports.
             </p>
           </div>
         </div>

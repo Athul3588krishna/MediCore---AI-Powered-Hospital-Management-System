@@ -28,7 +28,8 @@ The application combines the MERN stack with a Python FastAPI RAG service to pro
 ### 1. Authentication, Governance & Role-Based Portals
 - Separate login & registration portals: Patient/Admin (`/login`, `/register`) and Doctor Portal (`/doctor/login`, `/doctor/register`).
 - Dedicated Doctor Workspace (`/doctor`) and Admin Analytics & Governance Console (`/admin`).
-- JWT-based authentication, strict RBAC (`patient`, `doctor`, `admin`), doctor credential verification, and clinical/financial `AuditLog` tracking.
+- Strict Doctor Onboarding: New doctor registrations default to `isVerified: false` and remain hidden from booking until approved by an Admin.
+- JWT-based authentication, strict RBAC (`patient`, `doctor`, `admin`), booked-patient scoping for doctors, and clinical/financial `AuditLog` tracking.
 
 ### 2. Smart Scheduling, Live Queue & Teleconsultation
 - Doctor directory with verified badges, specialization/availability filters, weekly schedules, and leave/blocked dates.

@@ -57,7 +57,9 @@ export default function DoctorRegister() {
         </div>
 
         <h2 className="mb-1 text-lg font-semibold text-slate-900">Create Doctor Account</h2>
-        <p className="mb-6 text-sm text-slate-500">Set up your specialist profile and clinical workspace.</p>
+        <p className="mb-6 text-sm text-slate-500">
+          Set up your specialist profile. New accounts go live in the patient directory after Admin verification.
+        </p>
 
         {error && <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 

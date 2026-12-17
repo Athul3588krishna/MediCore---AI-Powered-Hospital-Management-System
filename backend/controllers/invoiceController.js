@@ -4,6 +4,7 @@ const { assertValidObjectId } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
 const { generateInvoicePdf } = require("../utils/pdfGenerator");
 const { broadcastEvent } = require("../utils/realtimeHub");
+const { getDoctorBookedPatientIds, assertDoctorHasPatientBooking } = require("../utils/doctorScope");
 
 const VALID_PAYMENT_METHODS = ["cash", "card", "upi", "insurance", "online"];
 const PATIENT_PAYMENT_METHODS = ["card", "upi", "online"];
@@ -15,6 +16,9 @@ const createInvoice = async (req, res) => {
     const { patientId, appointmentId, items } = req.body;
 
     assertValidObjectId(patientId, "patient ID");
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, patientId);
+    }
     const patient = await Patient.findById(patientId);
     if (!patient) {
         return res.status(404).json({ message: "Patient not found" });
@@ -72,6 +76,10 @@ const getInvoices = async (req, res) => {
         const patient = await Patient.findOne({ user: req.user._id });
         if (!patient) return res.json([]);
         filter.patient = patient._id;
+    } else if (req.user.role === "doctor") {
+        const { bookedPatientIds } = await getDoctorBookedPatientIds(req.user._id);
+        if (bookedPatientIds.length === 0) return res.json([]);
+        filter.patient = { $in: bookedPatientIds };
     }
 
     const invoices = await Invoice.find(filter)
@@ -97,6 +105,8 @@ const payInvoice = async (req, res) => {
         if (!patient || invoice.patient.toString() !== patient._id.toString()) {
             return res.status(403).json({ message: "Forbidden: cannot pay another patient's invoice" });
         }
+    } else if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, invoice.patient);
     }
 
     if (invoice.status === "paid") {
@@ -145,6 +155,9 @@ const cancelInvoice = async (req, res) => {
     if (!invoice) {
         return res.status(404).json({ message: "Invoice not found" });
     }
+    if (req.user.role === "doctor") {
+        await assertDoctorHasPatientBooking(req.user._id, invoice.patient);
+    }
     if (invoice.status === "paid") {
         return res.status(400).json({ message: "Paid invoices cannot be cancelled" });
     }
@@ -186,6 +199,9 @@ const downloadInvoicePdf = async (req, res) => {
         if (!patient || invPatientId !== patient._id.toString()) {
             return res.status(403).json({ message: "Forbidden: cannot download another patient's invoice" });
         }
+    } else if (req.user.role === "doctor") {
+        const invPatientId = invoice.patient?._id ? invoice.patient._id.toString() : String(invoice.patient);
+        await assertDoctorHasPatientBooking(req.user._id, invPatientId);
     }
 
     const pdfBuffer = generateInvoicePdf(invoice);
