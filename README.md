@@ -49,6 +49,42 @@ The application combines the MERN stack with a Python FastAPI RAG service to pro
 - FastAPI RAG chatbot supporting `PDF`/`TXT`/`MD` document ingestion, conversational query expansion, live hospital context, and optional Gemini semantic embeddings (`ENABLE_SEMANTIC_EMBEDDINGS=true`) + hybrid TF-IDF retrieval.
 - AI Symptom-to-Department Triage with matched doctor recommendations, Doctor pre-consultation patient history briefing, Patient-friendly medical record explainer (English & Manglish), and CRM sentiment/urgency classifier.
 
+## 📸 Screenshots
+
+All screenshots are captured at full-screen desktop resolution (`1920×1080`) with the backend, MongoDB, FastAPI RAG service (Gemini mode), and React frontend running live.
+
+### Public Home & Callback Portal
+![MediCore AI Home Portal](docs/screenshots/01-home.png)
+
+### Patient Dashboard & Live OPD Queue
+![Patient Dashboard](docs/screenshots/02-patient-dashboard.png)
+
+### Verified Doctors Directory
+![Verified Doctors Directory](docs/screenshots/03-doctors.png)
+
+### Appointments, AI Symptom Triage & Teleconsultation
+![Appointments and Teleconsultation](docs/screenshots/04-appointments.png)
+
+### AI Assistant (RAG + Gemini)
+![AI Assistant RAG Chat](docs/screenshots/05-ai-assistant.png)
+
+### Clinical EMR & Medical Records
+![Medical Records and Prescriptions](docs/screenshots/06-records.png)
+
+### Billing & Invoices
+![Billing and Invoices](docs/screenshots/07-billing.png)
+
+### Doctor Workspace Portal (`MediCore MD`)
+![Doctor Workspace Dashboard](docs/screenshots/08-doctor-dashboard.png)
+
+### Admin Analytics, Doctor Verification & Audit Trail
+![Admin Executive Analytics](docs/screenshots/09-admin-dashboard.png)
+
+### Healthcare CRM & Patient Engagement Pipeline
+![Healthcare CRM Portal](docs/screenshots/10-crm-portal.png)
+
+---
+
 ## 🛠️ Technology Stack
 
 | Technology | Purpose |
