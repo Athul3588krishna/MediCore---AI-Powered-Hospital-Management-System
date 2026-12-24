@@ -17,9 +17,12 @@ const recordAudit = async ({ req, actor, action, resourceType, resourceId, detai
             resourceType,
             resourceId: resourceId ? String(resourceId) : undefined,
             details: details ? String(details).slice(0, 500) : undefined,
-            ipAddress: req?.ip || req?.headers?.["x-forwarded-for"] || undefined,
+            ipAddress: req?.ip || req?.socket?.remoteAddress || undefined,
         });
-    } catch {
+    } catch (error) {
+        if (process.env.NODE_ENV !== "test") {
+            console.warn(`[auditLogger] Failed to write audit log (${action}): ${error.message}`);
+        }
         return null;
     }
 };

@@ -1,6 +1,7 @@
 const Patient = require("../models/Patient");
 const { assertValidObjectId } = require("../utils/validators");
 const { getDoctorBookedPatientIds, assertDoctorHasPatientBooking } = require("../utils/doctorScope");
+const { recordAudit } = require("../utils/auditLogger");
 
 const ALLOWED_PATIENT_FIELDS = [
     "dateOfBirth",
@@ -68,6 +69,16 @@ const updateMyPatientProfile = async (req, res) => {
     applyPatientUpdates(patient, req.body);
     await patient.save();
     await patient.populate("user", "name email phone");
+
+    const updatedFields = ALLOWED_PATIENT_FIELDS.filter((key) => req.body[key] !== undefined);
+    await recordAudit({
+        req,
+        action: "UPDATE_PATIENT_PROFILE",
+        resourceType: "Patient",
+        resourceId: patient._id,
+        details: updatedFields.length ? `Updated: ${updatedFields.join(", ")}` : undefined,
+    });
+
     res.json(patient);
 };
 
@@ -111,6 +122,16 @@ const updatePatient = async (req, res) => {
     applyPatientUpdates(patient, req.body);
     await patient.save();
     await patient.populate("user", "name email phone");
+
+    const updatedFields = ALLOWED_PATIENT_FIELDS.filter((key) => req.body[key] !== undefined);
+    await recordAudit({
+        req,
+        action: "UPDATE_PATIENT_PROFILE",
+        resourceType: "Patient",
+        resourceId: patient._id,
+        details: updatedFields.length ? `Updated: ${updatedFields.join(", ")}` : undefined,
+    });
+
     res.json(patient);
 };
 

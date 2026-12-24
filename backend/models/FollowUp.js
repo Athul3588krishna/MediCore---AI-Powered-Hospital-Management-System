@@ -45,4 +45,8 @@ const followUpSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+followUpSchema.index({ status: 1, dueDate: 1 });
+followUpSchema.index({ doctor: 1, dueDate: 1 });
+followUpSchema.index({ patient: 1, dueDate: 1 });
+
 module.exports = mongoose.model("FollowUp", followUpSchema);

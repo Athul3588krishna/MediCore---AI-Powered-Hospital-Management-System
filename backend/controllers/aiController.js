@@ -3,34 +3,18 @@ const Patient = require("../models/Patient");
 const Appointment = require("../models/Appointment");
 const Invoice = require("../models/Invoice");
 const MedicalRecord = require("../models/MedicalRecord");
-const { assertValidObjectId } = require("../utils/validators");
+const { assertValidObjectId, escapeRegex } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
 const { assertDoctorHasPatientBooking } = require("../utils/doctorScope");
+const { fetchAi, localTriageFallback } = require("../services/aiClient");
 
-const getAiBaseUrl = () => (process.env.AI_SERVICE_URL || "http://localhost:8000").replace(/\/$/, "");
-
-const buildAiHeaders = (includeJson = true) => {
-    const headers = {};
-    if (includeJson) headers["Content-Type"] = "application/json";
-    if (process.env.AI_INTERNAL_SECRET) {
-        headers["X-Internal-Secret"] = process.env.AI_INTERNAL_SECRET;
-    }
-    return headers;
-};
-
-const parseJsonSafe = async (response) => {
-    const text = await response.text();
-    try {
-        return JSON.parse(text);
-    } catch {
-        return { message: text || "Unexpected response from AI service" };
-    }
-};
+const ALLOWED_EXPLAIN_LANGUAGES = new Set(["english", "malayalam", "manglish", "ml"]);
+const SAFE_DOC_ID_RE = /^[a-zA-Z0-9._-]+$/;
 
 const buildLivePortalContext = async (user) => {
     try {
         if (!Doctor.db || Doctor.db.readyState !== 1) return {};
-        const doctors = await Doctor.find({ isAvailable: true, isVerified: true }).populate("user", "name").limit(8);
+        const doctors = await Doctor.find({ isAvailable: true, isVerified: true }).populate("user", "name").limit(50);
         const context = {
             available_doctors: doctors.map((d) => ({
                 id: String(d._id),
@@ -47,8 +31,8 @@ const buildLivePortalContext = async (user) => {
                     Appointment.find({ patient: patient._id, status: { $in: ["pending", "confirmed"] } })
                         .populate({ path: "doctor", populate: { path: "user", select: "name" } })
                         .sort({ date: 1 })
-                        .limit(5),
-                    Invoice.find({ patient: patient._id, status: "unpaid" }).limit(5),
+                        .limit(10),
+                    Invoice.find({ patient: patient._id, status: "unpaid" }).limit(10),
                 ]);
                 context.upcoming_appointments = appts.map((a) => ({
                     date: new Date(a.date).toISOString().slice(0, 10),
@@ -70,41 +54,12 @@ const buildLivePortalContext = async (user) => {
     }
 };
 
-const localTriageFallback = (symptoms) => {
-    const text = String(symptoms || "").toLowerCase();
-    const rules = [
-        ["Cardiology", ["chest", "heart", "palpitation", "bp", "hypertension", "cardiac"]],
-        ["Orthopedics", ["bone", "joint", "knee", "back pain", "fracture", "spine", "shoulder"]],
-        ["Pediatrics", ["child", "baby", "infant", "kid", "pediatric"]],
-        ["Neurology", ["migraine", "headache", "dizzy", "seizure", "numbness", "stroke"]],
-        ["Dermatology", ["skin", "rash", "itch", "acne", "eczema", "allergy"]],
-        ["ENT", ["ear", "nose", "throat", "sinus", "tonsil"]],
-        ["General Medicine", ["fever", "cough", "cold", "fatigue", "flu", "stomach", "diabetes"]],
-    ];
-    const depts = rules.filter(([, words]) => words.some((w) => text.includes(w))).map(([d]) => d);
-    const recommended_departments = depts.length > 0 ? depts.slice(0, 3) : ["General Medicine"];
-    const isEmergency = ["severe chest pain", "difficulty breathing", "unconscious", "seizure", "heavy bleeding"].some((k) =>
-        text.includes(k)
-    );
-    const urgency = isEmergency ? "emergency" : recommended_departments.length > 1 || text.includes("severe") ? "priority" : "routine";
-    return {
-        recommended_departments,
-        urgency,
-        advice: isEmergency
-            ? `Red-flag symptoms detected. Please seek immediate emergency care. Relevant department: ${recommended_departments.join(", ")}.`
-            : `Based on your symptoms, we recommend consulting ${recommended_departments.join(", ")}.`,
-        disclaimer: "Informational triage only; not a medical diagnosis. Consult a MediCore physician for clinical evaluation.",
-        mode: "fallback",
-    };
-};
-
 /**
  * Check whether the Python FastAPI RAG service is reachable.
  */
 const checkAiHealth = async (req, res) => {
     try {
-        const response = await fetch(`${getAiBaseUrl()}/health`, { signal: AbortSignal.timeout(3000) });
-        const data = await parseJsonSafe(response);
+        const { response, data } = await fetchAi("/health", { timeoutMs: 3000 });
         if (!response.ok) {
             return res.json({ connected: false, message: data.detail || "AI service unhealthy" });
         }
@@ -125,22 +80,25 @@ const chatWithAi = async (req, res) => {
     if (!question || !String(question).trim()) {
         return res.status(400).json({ message: "Question is required" });
     }
-
+    const trimmedQuestion = String(question).trim().slice(0, 2000);
     const liveContext = await buildLivePortalContext(req.user);
 
     try {
-        const response = await fetch(`${getAiBaseUrl()}/api/ai/chat`, {
+        const { response, data } = await fetchAi("/api/ai/chat", {
             method: "POST",
-            headers: buildAiHeaders(),
-            body: JSON.stringify({
-                question: String(question).trim(),
-                history: Array.isArray(history) ? history.slice(-10) : [],
+            body: {
+                question: trimmedQuestion,
+                history: Array.isArray(history)
+                    ? history.slice(-10).map((h) => ({
+                          role: h?.role === "assistant" ? "assistant" : "user",
+                          text: String(h?.text || "").slice(0, 2000),
+                      }))
+                    : [],
                 user_role: req.user?.role || "patient",
                 live_context: liveContext,
-            }),
-            signal: AbortSignal.timeout(30000),
+            },
+            timeoutMs: 30000,
         });
-        const data = await parseJsonSafe(response);
         if (!response.ok) {
             return res.status(response.status).json({ message: data.detail || data.message || "AI query failed" });
         }
@@ -161,30 +119,35 @@ const triageSymptoms = async (req, res) => {
         return res.status(400).json({ message: "Please describe your symptoms" });
     }
 
+    const cleanedSymptoms = String(symptoms).trim().slice(0, 1500);
     let triageResult;
     try {
-        const response = await fetch(`${getAiBaseUrl()}/api/ai/triage`, {
+        const { response, data } = await fetchAi("/api/ai/triage", {
             method: "POST",
-            headers: buildAiHeaders(),
-            body: JSON.stringify({ symptoms: String(symptoms).trim(), age, gender }),
-            signal: AbortSignal.timeout(15000),
+            body: { symptoms: cleanedSymptoms, age, gender },
+            timeoutMs: 15000,
         });
-        triageResult = response.ok ? await parseJsonSafe(response) : localTriageFallback(symptoms);
+        triageResult = response.ok ? data : localTriageFallback(cleanedSymptoms);
     } catch {
-        triageResult = localTriageFallback(symptoms);
+        triageResult = localTriageFallback(cleanedSymptoms);
     }
 
     let matchedDoctors = [];
     try {
         if (Doctor.db?.readyState === 1 && Array.isArray(triageResult.recommended_departments)) {
-            const deptsRegex = triageResult.recommended_departments.map((d) => new RegExp(d, "i"));
-            matchedDoctors = await Doctor.find({
-                isAvailable: true,
-                isVerified: true,
-                specialization: { $in: deptsRegex },
-            })
-                .populate("user", "name email")
-                .limit(6);
+            const deptsRegex = triageResult.recommended_departments
+                .filter((d) => typeof d === "string" && d.trim())
+                .slice(0, 5)
+                .map((d) => new RegExp(escapeRegex(d.trim()), "i"));
+            if (deptsRegex.length > 0) {
+                matchedDoctors = await Doctor.find({
+                    isAvailable: true,
+                    isVerified: true,
+                    specialization: { $in: deptsRegex },
+                })
+                    .populate("user", "name email")
+                    .limit(6);
+            }
         }
     } catch {
         matchedDoctors = [];
@@ -195,6 +158,7 @@ const triageSymptoms = async (req, res) => {
 
 /**
  * Summarize a patient's longitudinal clinical history for doctors/admins.
+ * Direct patient identifiers (name/email/phone) are omitted before calling the external AI service.
  */
 const summarizePatient = async (req, res) => {
     assertValidObjectId(req.params.patientId, "patient ID");
@@ -207,8 +171,10 @@ const summarizePatient = async (req, res) => {
     }
 
     const records = await MedicalRecord.find({ patient: patient._id }).sort({ createdAt: -1 }).limit(10);
+    const patientDisplayName = patient.user?.name || "Patient";
     const payload = {
-        patient_name: patient.user?.name || "Patient",
+        // De-identify before sending clinical details to external LLM service
+        patient_name: "Patient",
         allergies: patient.allergies || [],
         medical_history: patient.medicalHistory || [],
         records: records.map((r) => ({
@@ -221,14 +187,13 @@ const summarizePatient = async (req, res) => {
 
     let result;
     try {
-        const response = await fetch(`${getAiBaseUrl()}/api/ai/summarize-patient`, {
+        const { response, data } = await fetchAi("/api/ai/summarize-patient", {
             method: "POST",
-            headers: buildAiHeaders(),
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(20000),
+            body: payload,
+            timeoutMs: 20000,
         });
         if (response.ok) {
-            result = await parseJsonSafe(response);
+            result = data;
         }
     } catch {
         // Fallback below
@@ -245,7 +210,7 @@ const summarizePatient = async (req, res) => {
         }
         result = {
             summary: [
-                `Pre-Consultation Briefing for ${payload.patient_name}:`,
+                `Pre-Consultation Briefing for ${patientDisplayName}:`,
                 `• Allergy Alerts: ${payload.allergies.join(", ") || "None recorded"}`,
                 `• Conditions: ${diags.slice(0, 5).join(", ") || "None logged"}`,
                 `• Recent Meds: ${[...new Set(meds)].slice(0, 6).join(", ") || "None"}`,
@@ -286,7 +251,10 @@ const explainRecord = async (req, res) => {
         await assertDoctorHasPatientBooking(req.user._id, record.patient);
     }
 
-    const language = (req.body?.language || "english").toLowerCase();
+    const rawLang = String(req.body?.language || "english").toLowerCase().trim();
+    const language = ALLOWED_EXPLAIN_LANGUAGES.has(rawLang) ? rawLang : "english";
+    const isMalayalam = ["malayalam", "manglish", "ml"].includes(language);
+
     const payload = {
         diagnosis: record.diagnosis,
         symptoms: record.symptoms || [],
@@ -298,14 +266,13 @@ const explainRecord = async (req, res) => {
 
     let result;
     try {
-        const response = await fetch(`${getAiBaseUrl()}/api/ai/explain-record`, {
+        const { response, data } = await fetchAi("/api/ai/explain-record", {
             method: "POST",
-            headers: buildAiHeaders(),
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(20000),
+            body: payload,
+            timeoutMs: 20000,
         });
         if (response.ok) {
-            result = await parseJsonSafe(response);
+            result = data;
         }
     } catch {
         // Fallback below
@@ -316,10 +283,9 @@ const explainRecord = async (req, res) => {
             (p) => `${p.medication} (${p.dosage}) - ${p.frequency || "As directed"} ${p.duration || ""}`.trim()
         );
         result = {
-            explanation:
-                language === "malayalam"
-                    ? `Ningalude doctor record anusarichu diagnosis '${record.diagnosis}' aanu. ${medGuide.length ? `Marunnukal: ${medGuide.join("; ")}.` : ""} ${record.notes || ""}`.trim()
-                    : `Your visit records a diagnosis of '${record.diagnosis}'. ${medGuide.length ? `Medications: ${medGuide.join("; ")}.` : ""} ${record.notes || ""}`.trim(),
+            explanation: isMalayalam
+                ? `Ningalude doctor record anusarichu diagnosis '${record.diagnosis}' aanu. ${medGuide.length ? `Marunnukal: ${medGuide.join("; ")}.` : ""} ${record.notes || ""}`.trim()
+                : `Your visit records a diagnosis of '${record.diagnosis}'. ${medGuide.length ? `Medications: ${medGuide.join("; ")}.` : ""} ${record.notes || ""}`.trim(),
             medication_guide: medGuide,
             disclaimer: "Follow your MediCore doctor's exact dosage instructions.",
             mode: "fallback",
@@ -341,11 +307,7 @@ const explainRecord = async (req, res) => {
  */
 const listAiDocuments = async (req, res) => {
     try {
-        const response = await fetch(`${getAiBaseUrl()}/api/ai/documents`, {
-            headers: buildAiHeaders(false),
-            signal: AbortSignal.timeout(5000),
-        });
-        const data = await parseJsonSafe(response);
+        const { response, data } = await fetchAi("/api/ai/documents", { timeoutMs: 5000 });
         if (!response.ok) {
             return res.status(response.status).json({ message: data.detail || "Failed to load documents" });
         }
@@ -370,16 +332,21 @@ const uploadAiDocument = async (req, res) => {
         const blob = new Blob([req.file.buffer], { type: req.file.mimetype || "application/octet-stream" });
         formData.append("file", blob, req.file.originalname);
 
-        const response = await fetch(`${getAiBaseUrl()}/api/ai/documents`, {
+        const { response, data } = await fetchAi("/api/ai/documents", {
             method: "POST",
-            headers: buildAiHeaders(false),
             body: formData,
-            signal: AbortSignal.timeout(30000),
+            timeoutMs: 30000,
         });
-        const data = await parseJsonSafe(response);
         if (!response.ok) {
             return res.status(response.status).json({ message: data.detail || "Failed to index document" });
         }
+        await recordAudit({
+            req,
+            action: "AI_UPLOAD_DOCUMENT",
+            resourceType: "KnowledgeBase",
+            resourceId: data.document?.doc_id,
+            details: req.file.originalname,
+        });
         return res.status(201).json(data);
     } catch {
         return res.status(503).json({
@@ -392,15 +359,25 @@ const uploadAiDocument = async (req, res) => {
  * Delete a document from the AI knowledge base.
  */
 const deleteAiDocument = async (req, res) => {
+    const docId = String(req.params.docId || "");
+    if (!docId || !SAFE_DOC_ID_RE.test(docId)) {
+        return res.status(400).json({ message: "Invalid document ID" });
+    }
+
     try {
-        const response = await fetch(
-            `${getAiBaseUrl()}/api/ai/documents/${encodeURIComponent(req.params.docId)}`,
-            { method: "DELETE", headers: buildAiHeaders(false), signal: AbortSignal.timeout(5000) }
-        );
-        const data = await parseJsonSafe(response);
+        const { response, data } = await fetchAi(`/api/ai/documents/${encodeURIComponent(docId)}`, {
+            method: "DELETE",
+            timeoutMs: 5000,
+        });
         if (!response.ok) {
             return res.status(response.status).json({ message: data.detail || "Failed to remove document" });
         }
+        await recordAudit({
+            req,
+            action: "AI_DELETE_DOCUMENT",
+            resourceType: "KnowledgeBase",
+            resourceId: docId,
+        });
         return res.json(data);
     } catch {
         return res.status(503).json({

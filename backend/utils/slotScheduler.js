@@ -1,12 +1,12 @@
 const DEFAULT_OPD_SLOTS = ["09:00 AM", "10:00 AM", "11:30 AM", "02:00 PM", "03:30 PM", "05:00 PM"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+const getHospitalTimezone = () => process.env.HOSPITAL_TIMEZONE || "Asia/Kolkata";
+
 const parseTimeToMinutes = (hhmm = "") => {
-    const [hStr, mStr] = String(hhmm).split(":");
-    const h = Number(hStr);
-    const m = Number(mStr);
-    if (Number.isNaN(h) || Number.isNaN(m)) return null;
-    return h * 60 + m;
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(hhmm).trim());
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
 };
 
 const formatMinutes12h = (totalMinutes) => {
@@ -17,10 +17,33 @@ const formatMinutes12h = (totalMinutes) => {
     return `${String(h12).padStart(2, "0")}:${String(mins).padStart(2, "0")} ${suffix}`;
 };
 
+const getTodayIsoInHospitalTz = (tz = getHospitalTimezone()) => {
+    try {
+        const parts = new Intl.DateTimeFormat("en-CA", {
+            timeZone: tz,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+        }).formatToParts(new Date());
+        const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+        return `${map.year}-${map.month}-${map.day}`;
+    } catch {
+        return new Date().toISOString().slice(0, 10);
+    }
+};
+
 const getDayRangeUtc = (dateInput) => {
-    const parsed = new Date(dateInput);
-    if (Number.isNaN(parsed.getTime())) return null;
-    const isoDate = parsed.toISOString().slice(0, 10);
+    if (!dateInput) return null;
+    let isoDate;
+    if (typeof dateInput === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+        isoDate = dateInput.trim();
+        const check = new Date(`${isoDate}T00:00:00.000Z`);
+        if (Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== isoDate) return null;
+    } else {
+        const parsed = new Date(dateInput);
+        if (Number.isNaN(parsed.getTime())) return null;
+        isoDate = parsed.toISOString().slice(0, 10);
+    }
     const dayStart = new Date(`${isoDate}T00:00:00.000Z`);
     const dayEnd = new Date(`${isoDate}T23:59:59.999Z`);
     const dayName = WEEKDAYS[dayStart.getUTCDay()];
@@ -48,6 +71,8 @@ const computeSlotsForDate = (doctor, dateInput, bookedSlots = []) => {
         };
     }
 
+    const rawDuration = Number(doctor.slotDurationMinutes);
+    const stepMinutes = Number.isFinite(rawDuration) && rawDuration >= 10 && rawDuration <= 180 ? rawDuration : 60;
     const schedule = Array.isArray(doctor.availability) ? doctor.availability : [];
     let generated = [];
 
@@ -69,7 +94,7 @@ const computeSlotsForDate = (doctor, dateInput, bookedSlots = []) => {
             const start = parseTimeToMinutes(entry.startTime);
             const end = parseTimeToMinutes(entry.endTime);
             if (start === null || end === null || end <= start) continue;
-            for (let t = start; t < end; t += 60) {
+            for (let t = start; t < end; t += stepMinutes) {
                 generated.push(formatMinutes12h(t));
             }
         }
@@ -109,6 +134,9 @@ const estimateNoShowRisk = ({ pastCancelled = 0, pastTotal = 0, dateInput }) => 
 
 module.exports = {
     DEFAULT_OPD_SLOTS,
+    getHospitalTimezone,
+    getTodayIsoInHospitalTz,
+    parseTimeToMinutes,
     getDayRangeUtc,
     computeSlotsForDate,
     estimateNoShowRisk,

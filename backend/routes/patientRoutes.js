@@ -6,11 +6,11 @@ const {
     getPatientById,
     updatePatient,
 } = require("../controllers/patientController");
-const { protect, authorize } = require("../middleware/authMiddleware");
+const { protect, authorize, requireVerifiedDoctor } = require("../middleware/authMiddleware");
 
 const router = express.Router();
 
-router.get("/", protect, authorize("admin", "doctor"), getPatients);
+router.get("/", protect, authorize("admin", "doctor"), requireVerifiedDoctor, getPatients);
 router.get("/me", protect, authorize("patient"), getMyPatientProfile);
 router.put("/me", protect, authorize("patient"), updateMyPatientProfile);
 router.get("/:id", protect, getPatientById);

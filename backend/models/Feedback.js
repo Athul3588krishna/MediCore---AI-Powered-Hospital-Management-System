@@ -53,4 +53,7 @@ const feedbackSchema = new mongoose.Schema(
     { timestamps: true }
 );
 
+feedbackSchema.index({ doctor: 1, createdAt: -1 });
+feedbackSchema.index({ escalated: 1, sentiment: 1 });
+
 module.exports = mongoose.model("Feedback", feedbackSchema);
