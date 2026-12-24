@@ -221,13 +221,13 @@ export default function DoctorDashboard() {
                         )}
                         {(appt.status === "pending" || appt.status === "confirmed") && (
                           <>
-                            <button
-                              type="button"
-                              onClick={() => handleStatusChange(appt._id, "completed")}
+                            <Link
+                              to="/doctor/appointments"
+                              state={{ completeApptId: appt._id }}
                               className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700"
                             >
-                              Complete
-                            </button>
+                              Complete & EMR
+                            </Link>
                             <button
                               type="button"
                               onClick={() => handleStatusChange(appt._id, "cancelled")}

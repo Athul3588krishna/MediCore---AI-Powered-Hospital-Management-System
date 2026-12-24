@@ -44,7 +44,7 @@ export default function Patients() {
           <p className="text-sm text-slate-500">
             {isDoctor
               ? "Patients who have booked appointments with you — review histories, AI briefings, and EMR records."
-              : "View registered patients, medical backgrounds, AI clinical briefings, and EMR records."}
+              : "View registered patient profiles, contact details, and administrative record links."}
           </p>
         </div>
         <input
@@ -119,15 +119,17 @@ export default function Patients() {
                   <FileText className="h-3.5 w-3.5" />
                   Medical Records
                 </Link>
-                <button
-                  type="button"
-                  onClick={() => handleSummarize(pt._id)}
-                  disabled={summarizingId === pt._id}
-                  className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  {summarizingId === pt._id ? "Summarizing..." : "AI Briefing"}
-                </button>
+                {isDoctor && (
+                  <button
+                    type="button"
+                    onClick={() => handleSummarize(pt._id)}
+                    disabled={summarizingId === pt._id}
+                    className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {summarizingId === pt._id ? "Summarizing..." : "AI Briefing"}
+                  </button>
+                )}
               </div>
             </div>
           ))}

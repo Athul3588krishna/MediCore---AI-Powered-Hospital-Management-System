@@ -1,23 +1,33 @@
-import { useEffect, useState } from "react";
-import { Download, Plus, Receipt, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Download, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { useRealtime } from "../hooks/useRealtime";
+import PaymentCheckoutModal from "../components/PaymentCheckoutModal";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 const statusStyle = {
   paid: "bg-emerald-50 text-emerald-700",
   unpaid: "bg-amber-50 text-amber-700",
+  refunded: "bg-purple-50 text-purple-700",
   cancelled: "bg-slate-100 text-slate-600",
 };
 
 export default function Billing() {
   const { user } = useAuth();
-  const isStaff = user?.role === "doctor" || user?.role === "admin";
+  const isAdmin = user?.role === "admin";
+  const isDoctor = user?.role === "doctor";
+  const isStaff = isDoctor || isAdmin;
 
   const [invoices, setInvoices] = useState([]);
   const [patients, setPatients] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState({});
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [checkoutTarget, setCheckoutTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [cancelling, setCancelling] = useState(false);
   const [form, setForm] = useState({
     patientId: "",
     items: [{ description: "Consultation Fee", amount: "500" }],
@@ -25,15 +35,23 @@ export default function Billing() {
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
   const loadInvoices = () => {
-    api.get("/invoices").then((res) => setInvoices(res.data)).catch(() => {});
+    api
+      .get("/invoices")
+      .then((res) => setInvoices(res.data))
+      .catch((err) => {
+        setFeedback({
+          type: "error",
+          text: err.response?.data?.message || "Could not load invoices. Please refresh.",
+        });
+      });
   };
 
   useEffect(() => {
     loadInvoices();
-    if (isStaff) {
+    if (isAdmin) {
       api.get("/patients").then((res) => setPatients(res.data)).catch(() => {});
     }
-  }, [isStaff]);
+  }, [isAdmin]);
 
   useRealtime((evt) => {
     if (evt.type === "invoice:updated") {
@@ -55,28 +73,58 @@ export default function Billing() {
     }
   };
 
-  const handlePay = async (id) => {
+  const handlePayConfirm = async (selectedMethod, refCode) => {
+    if (!checkoutTarget) return;
     setFeedback({ type: "", text: "" });
-    try {
-      const paymentMethod = paymentMethods[id] || "upi";
-      await api.patch(`/invoices/${id}/pay`, { paymentMethod });
-      setFeedback({ type: "success", text: "Payment recorded successfully." });
-      loadInvoices();
-    } catch (err) {
-      setFeedback({ type: "error", text: err.response?.data?.message || "Payment failed." });
-    }
+    await api.patch(`/invoices/${checkoutTarget.invoice._id}/pay`, {
+      paymentMethod: selectedMethod,
+      paymentRef: refCode,
+    });
+    setFeedback({ type: "success", text: `Payment recorded via ${selectedMethod.toUpperCase()} (${refCode}). Receipt is ready.` });
+    loadInvoices();
   };
 
-  const handleCancel = async (id) => {
+  const openCheckout = (inv) => {
+    const method = paymentMethods[inv._id] || (isAdmin ? "cash" : "upi");
+    setCheckoutTarget({ invoice: inv, method });
+  };
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return;
     setFeedback({ type: "", text: "" });
+    setCancelling(true);
     try {
-      await api.patch(`/invoices/${id}/cancel`);
+      await api.patch(`/invoices/${cancelTarget._id}/cancel`);
+      setCancelTarget(null);
       setFeedback({ type: "success", text: "Invoice cancelled." });
       loadInvoices();
     } catch (err) {
       setFeedback({ type: "error", text: err.response?.data?.message || "Could not cancel invoice." });
+    } finally {
+      setCancelling(false);
     }
   };
+
+  const filteredInvoices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return invoices.filter((inv) => {
+      if (statusFilter !== "all" && inv.status !== statusFilter) return false;
+      if (!q) return true;
+      const haystack = [
+        inv.invoiceNumber,
+        inv._id,
+        inv.patient?.user?.name,
+        inv.patient?.user?.email,
+        inv.paymentRef,
+        inv.refundRef,
+        ...(inv.items || []).map((i) => i.description),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [invoices, statusFilter, searchQuery]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -103,9 +151,13 @@ export default function Billing() {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Billing & Invoices</h1>
-          <p className="text-sm text-slate-500">View itemized hospital invoices and settle payments.</p>
+          <p className="text-sm text-slate-500">
+            {isDoctor
+              ? "Read-only billing status for your booked patients. Payments & invoice adjustments are handled by the Billing Desk."
+              : "View itemized hospital invoices and settle payments."}
+          </p>
         </div>
-        {isStaff && (
+        {isAdmin && (
           <button
             type="button"
             onClick={() => setShowCreate((v) => !v)}
@@ -127,7 +179,7 @@ export default function Billing() {
         </div>
       )}
 
-      {showCreate && isStaff && (
+      {showCreate && isAdmin && (
         <form onSubmit={handleCreate} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="font-semibold text-slate-900">Generate New Invoice</h2>
           <div>
@@ -207,6 +259,38 @@ export default function Billing() {
         </form>
       )}
 
+      {/* Filter & Search Bar */}
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap gap-1.5">
+          {["all", "unpaid", "paid", "refunded", "cancelled"].map((st) => {
+            const count = st === "all" ? invoices.length : invoices.filter((i) => i.status === st).length;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize transition ${
+                  statusFilter === st
+                    ? "bg-teal-600 text-white"
+                    : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {st} ({count})
+              </button>
+            );
+          })}
+        </div>
+        <div className="relative sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search invoice, patient, TXN..."
+            className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-teal-600 focus:outline-none"
+          />
+        </div>
+      </div>
+
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-slate-600">
@@ -220,17 +304,19 @@ export default function Billing() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {invoices.length === 0 ? (
+            {filteredInvoices.length === 0 ? (
               <tr>
                 <td colSpan={isStaff ? 6 : 5} className="px-4 py-6 text-center text-slate-500">
-                  No invoices available.
+                  No invoices match this view.
                 </td>
               </tr>
             ) : (
-              invoices.map((inv) => (
+              filteredInvoices.map((inv) => (
                 <tr key={inv._id} className="align-top">
                   <td className="px-4 py-3">
-                    <div className="font-mono text-xs text-slate-800">#{inv._id.slice(-8)}</div>
+                    <div className="font-mono text-xs font-semibold text-slate-800">
+                      {inv.invoiceNumber || `#${inv._id.slice(-8)}`}
+                    </div>
                     <div className="text-xs text-slate-500">{new Date(inv.createdAt).toLocaleDateString()}</div>
                   </td>
                   {isStaff && (
@@ -257,44 +343,60 @@ export default function Billing() {
                     >
                       {inv.status}
                     </span>
-                    {inv.status === "paid" && inv.paymentMethod && (
+                    {(inv.status === "paid" || inv.status === "refunded") && inv.paymentMethod && (
                       <div className="mt-1 text-xs uppercase text-slate-500">{inv.paymentMethod}</div>
+                    )}
+                    {inv.paymentRef && (
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">{inv.paymentRef}</div>
+                    )}
+                    {inv.status === "refunded" && inv.refundRef && (
+                      <div className="mt-0.5 font-mono text-[10px] font-medium text-purple-700">
+                        Refund: {inv.refundRef}
+                      </div>
                     )}
                   </td>
                   <td className="px-4 py-3">
                     {inv.status === "unpaid" ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <select
-                          value={paymentMethods[inv._id] || "upi"}
-                          onChange={(e) => setPaymentMethods((p) => ({ ...p, [inv._id]: e.target.value }))}
-                          className="rounded border border-slate-300 px-2 py-1 text-xs"
-                        >
-                          <option value="upi">UPI</option>
-                          <option value="card">Card</option>
-                          <option value="online">Online</option>
-                          {isStaff && <option value="cash">Cash</option>}
-                          {isStaff && <option value="insurance">Insurance</option>}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => handlePay(inv._id)}
-                          className="rounded bg-teal-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-teal-700"
-                        >
-                          Pay Now
-                        </button>
-                        {isStaff && (
+                      isDoctor ? (
+                        <span className="text-xs text-amber-700">Awaiting billing desk settlement</span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={paymentMethods[inv._id] || (isAdmin ? "cash" : "upi")}
+                            onChange={(e) => setPaymentMethods((p) => ({ ...p, [inv._id]: e.target.value }))}
+                            className="rounded border border-slate-300 px-2 py-1 text-xs"
+                          >
+                            <option value="upi">UPI</option>
+                            <option value="card">Card</option>
+                            <option value="online">Online</option>
+                            {isAdmin && <option value="cash">Cash</option>}
+                            {isAdmin && <option value="insurance">Insurance</option>}
+                          </select>
                           <button
                             type="button"
-                            onClick={() => handleCancel(inv._id)}
-                            className="rounded border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                            onClick={() => openCheckout(inv)}
+                            className="rounded bg-teal-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-teal-700"
                           >
-                            Cancel
+                            {isAdmin ? "Mark Paid" : "Pay Now"}
                           </button>
-                        )}
-                      </div>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => setCancelTarget(inv)}
+                              className="rounded border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      )
                     ) : (
                       <span className="text-xs text-slate-400">
-                        {inv.paidAt ? `Paid ${new Date(inv.paidAt).toLocaleDateString()}` : "Closed"}
+                        {inv.status === "refunded" && inv.refundedAt
+                          ? `Refunded ${new Date(inv.refundedAt).toLocaleDateString()}`
+                          : inv.paidAt
+                          ? `Paid ${new Date(inv.paidAt).toLocaleDateString()}`
+                          : "Closed"}
                       </span>
                     )}
                     <div className="mt-1.5">
@@ -313,6 +415,30 @@ export default function Billing() {
           </tbody>
         </table>
       </div>
+
+      {/* Payment Simulation Modal */}
+      {checkoutTarget && (
+        <PaymentCheckoutModal
+          title={isAdmin ? "Record Payment Collection" : "MediCore Demo Checkout"}
+          invoiceLabel={checkoutTarget.invoice.invoiceNumber || `#${checkoutTarget.invoice._id.slice(-8)}`}
+          amount={checkoutTarget.invoice.totalAmount}
+          initialMethod={checkoutTarget.method}
+          isAdmin={isAdmin}
+          onConfirm={handlePayConfirm}
+          onClose={() => setCheckoutTarget(null)}
+        />
+      )}
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel Unpaid Invoice?"
+        message={`Invoice ${cancelTarget?.invoiceNumber || ""} (₹${cancelTarget?.totalAmount ?? 0}) will be permanently marked cancelled.`}
+        confirmLabel="Cancel Invoice"
+        tone="danger"
+        loading={cancelling}
+        onConfirm={handleConfirmCancel}
+        onClose={() => setCancelTarget(null)}
+      />
     </div>
   );
 }

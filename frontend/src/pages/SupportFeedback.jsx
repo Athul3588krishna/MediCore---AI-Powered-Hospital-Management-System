@@ -238,7 +238,7 @@ export default function SupportFeedback() {
               <div key={fb._id} className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm">
                 <div className="flex items-center justify-between">
                   <span className="font-medium text-amber-700">{fb.rating} / 5 ★</span>
-                  <span className="text-xs capitalize text-slate-500">{fb.sentiment}</span>
+                  <span className="text-xs text-slate-400">{new Date(fb.createdAt).toLocaleDateString()}</span>
                 </div>
                 <p className="mt-1 text-xs text-slate-700">{fb.comment}</p>
               </div>

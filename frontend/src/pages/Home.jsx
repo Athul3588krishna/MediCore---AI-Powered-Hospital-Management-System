@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Activity, Bot, Calendar, FileText, HeartHandshake, PhoneCall, Receipt, Stethoscope } from "lucide-react";
+import { Activity, Bot, Calendar, Clock, FileText, HeartHandshake, PhoneCall, Receipt, Stethoscope } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import api from "../services/api";
 
@@ -50,6 +50,14 @@ export default function Home() {
   });
   const [leadSubmitting, setLeadSubmitting] = useState(false);
   const [leadFeedback, setLeadFeedback] = useState({ type: "", text: "" });
+  const [doctorsPreview, setDoctorsPreview] = useState([]);
+
+  useEffect(() => {
+    api
+      .get("/doctors", { params: { available: "true" } })
+      .then((res) => setDoctorsPreview((res.data || []).slice(0, 4)))
+      .catch(() => setDoctorsPreview([]));
+  }, []);
 
   const handleLeadSubmit = async (e) => {
     e.preventDefault();
@@ -133,7 +141,7 @@ export default function Home() {
                   to={portalHome}
                   className="rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-700"
                 >
-                  {user.role === "doctor" ? "Open Doctor Portal" : "Go to Dashboard"}
+                  {user.role === "doctor" ? "Open Doctor Portal" : user.role === "admin" ? "Open Admin Console" : "Go to Dashboard"}
                 </Link>
               ) : (
                 <>
@@ -233,6 +241,57 @@ export default function Home() {
             </button>
           </form>
         </div>
+
+        {doctorsPreview.length > 0 && (
+          <div>
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-800">Meet Our Verified Specialists</h2>
+                <p className="text-xs text-slate-500">Live OPD availability and consultation fees — sign in to book a slot.</p>
+              </div>
+              <Link
+                to={user ? "/appointments" : "/login"}
+                className="text-xs font-semibold text-teal-700 hover:underline"
+              >
+                {user ? "Book Appointment →" : "Sign in to Book →"}
+              </Link>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {doctorsPreview.map((doc) => (
+                <div key={doc._id} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-slate-900">{doc.user?.name || "Doctor"}</h3>
+                      <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700">
+                        Verified
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs font-medium text-teal-700">{doc.specialization}</p>
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      {doc.qualification || "MBBS, MD"} • {doc.experienceYears || 0} yrs exp
+                    </p>
+                    {Array.isArray(doc.availability) && doc.availability.length > 0 && (
+                      <p className="mt-2 inline-flex items-center gap-1 rounded bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600">
+                        <Clock className="h-3 w-3 text-teal-600" />
+                        {doc.availability.map((s) => s.day.slice(0, 3)).join(", ")}
+                      </p>
+                    )}
+                  </div>
+                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
+                    <span className="font-semibold text-slate-900">₹{doc.consultationFee}</span>
+                    <Link
+                      to={user ? "/appointments" : "/login"}
+                      state={user ? { doctorId: doc._id, openBooking: user.role === "admin" } : undefined}
+                      className="font-medium text-teal-700 hover:underline"
+                    >
+                      Book Visit
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div>
           <h2 className="mb-4 text-lg font-semibold text-slate-800">Platform Capabilities</h2>

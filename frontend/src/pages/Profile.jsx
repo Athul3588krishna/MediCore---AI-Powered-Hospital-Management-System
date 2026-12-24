@@ -21,9 +21,11 @@ export default function Profile() {
     historyText: "",
   });
   const [doctorId, setDoctorId] = useState("");
+  const [doctorVerified, setDoctorVerified] = useState(false);
   const [doctorForm, setDoctorForm] = useState({
     specialization: "",
     qualification: "",
+    licenseNumber: "",
     experienceYears: 0,
     consultationFee: 500,
     bio: "",
@@ -33,7 +35,11 @@ export default function Profile() {
   });
   const [newBlockedDate, setNewBlockedDate] = useState("");
   const [feedback, setFeedback] = useState({ type: "", text: "" });
+  const [leaveWarning, setLeaveWarning] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [pwForm, setPwForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
+  const [pwFeedback, setPwFeedback] = useState({ type: "", text: "" });
+  const [savingPw, setSavingPw] = useState(false);
 
   useEffect(() => {
     setAccountForm({ name: user?.name || "", phone: user?.phone || "" });
@@ -61,9 +67,11 @@ export default function Profile() {
         .then((res) => {
           const d = res.data;
           setDoctorId(d._id);
+          setDoctorVerified(Boolean(d.isVerified));
           setDoctorForm({
             specialization: d.specialization || "",
             qualification: d.qualification || "",
+            licenseNumber: d.licenseNumber || "",
             experienceYears: d.experienceYears || 0,
             consultationFee: d.consultationFee ?? 500,
             bio: d.bio || "",
@@ -104,16 +112,21 @@ export default function Profile() {
             .filter(Boolean),
         });
       } else if (user?.role === "doctor" && doctorId) {
-        await api.put(`/doctors/${doctorId}`, {
-          specialization: doctorForm.specialization,
+        const doctorPayload = {
           qualification: doctorForm.qualification,
           experienceYears: Number(doctorForm.experienceYears),
-          consultationFee: Number(doctorForm.consultationFee),
           bio: doctorForm.bio,
           isAvailable: doctorForm.isAvailable,
           availability: doctorForm.availability,
           blockedDates: doctorForm.blockedDates,
-        });
+        };
+        if (!doctorVerified) {
+          doctorPayload.specialization = doctorForm.specialization;
+          doctorPayload.licenseNumber = doctorForm.licenseNumber;
+          doctorPayload.consultationFee = Number(doctorForm.consultationFee);
+        }
+        const doctorRes = await api.put(`/doctors/${doctorId}`, doctorPayload);
+        setLeaveWarning(doctorRes.data?.leaveConflicts || []);
       }
 
       await refreshAuth();
@@ -139,6 +152,22 @@ export default function Profile() {
           }`}
         >
           {feedback.text}
+        </div>
+      )}
+
+      {leaveWarning.length > 0 && (
+        <div className="space-y-1 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-semibold">Leave Conflict Alert — Patients Notified</p>
+          <p className="text-xs">
+            Booked appointments exist on the newly blocked date(s). Affected patients and Administrators have been sent a notification to reschedule:
+          </p>
+          <ul className="list-disc pl-5 text-xs">
+            {leaveWarning.map((c) => (
+              <li key={c.date}>
+                <span className="font-semibold">{c.date}</span>: {c.count} booked patient(s) ({c.patients.join(", ")})
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -244,7 +273,9 @@ export default function Profile() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">Allergies (comma-separated)</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Self-Reported Allergies (comma-separated)
+                </label>
                 <input
                   value={patientForm.allergiesText}
                   onChange={(e) => setPatientForm((p) => ({ ...p, allergiesText: e.target.value }))}
@@ -253,7 +284,9 @@ export default function Profile() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">Medical History (comma-separated)</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Self-Reported Past Conditions (comma-separated)
+                </label>
                 <input
                   value={patientForm.historyText}
                   onChange={(e) => setPatientForm((p) => ({ ...p, historyText: e.target.value }))}
@@ -280,14 +313,35 @@ export default function Profile() {
               </label>
             </div>
 
+            {doctorVerified && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                Specialization, medical license number, and consultation fee are locked after verification. Contact an Administrator to update them.
+              </div>
+            )}
+
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">Specialization</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Specialization {doctorVerified ? "(Admin Managed)" : ""}
+                </label>
                 <input
                   required
+                  disabled={doctorVerified}
                   value={doctorForm.specialization}
                   onChange={(e) => setDoctorForm((p) => ({ ...p, specialization: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Medical License / Reg. No. {doctorVerified ? "(Admin Managed)" : ""}
+                </label>
+                <input
+                  disabled={doctorVerified}
+                  value={doctorForm.licenseNumber}
+                  onChange={(e) => setDoctorForm((p) => ({ ...p, licenseNumber: e.target.value }))}
+                  placeholder="e.g., TCMC-12345"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
               <div>
@@ -310,14 +364,17 @@ export default function Profile() {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600">Consultation Fee (₹)</label>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  Consultation Fee (₹) {doctorVerified ? "(Admin Managed)" : ""}
+                </label>
                 <input
                   type="number"
                   min={0}
                   required
+                  disabled={doctorVerified}
                   value={doctorForm.consultationFee}
                   onChange={(e) => setDoctorForm((p) => ({ ...p, consultationFee: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
             </div>
@@ -457,6 +514,86 @@ export default function Profile() {
           className="rounded-lg bg-teal-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
         >
           {saving ? "Saving..." : "Save Profile"}
+        </button>
+      </form>
+
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setPwFeedback({ type: "", text: "" });
+          if (pwForm.newPassword !== pwForm.confirmPassword) {
+            setPwFeedback({ type: "error", text: "New passwords do not match." });
+            return;
+          }
+          setSavingPw(true);
+          try {
+            await api.put("/auth/change-password", {
+              currentPassword: pwForm.currentPassword,
+              newPassword: pwForm.newPassword,
+            });
+            setPwForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+            setPwFeedback({ type: "success", text: "Password changed successfully." });
+          } catch (err) {
+            setPwFeedback({ type: "error", text: err.response?.data?.message || "Could not change password." });
+          } finally {
+            setSavingPw(false);
+          }
+        }}
+        className="space-y-4 rounded-xl border border-slate-200 bg-white p-6"
+      >
+        <div>
+          <h2 className="font-semibold text-slate-900">Change Password</h2>
+          <p className="text-xs text-slate-500">Update your account password without signing out.</p>
+        </div>
+        {pwFeedback.text && (
+          <div
+            className={`rounded-lg px-4 py-2 text-xs ${
+              pwFeedback.type === "error" ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"
+            }`}
+          >
+            {pwFeedback.text}
+          </div>
+        )}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Current Password</label>
+            <input
+              type="password"
+              required
+              value={pwForm.currentPassword}
+              onChange={(e) => setPwForm((p) => ({ ...p, currentPassword: e.target.value }))}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">New Password</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={pwForm.newPassword}
+              onChange={(e) => setPwForm((p) => ({ ...p, newPassword: e.target.value }))}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-600">Confirm New Password</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={pwForm.confirmPassword}
+              onChange={(e) => setPwForm((p) => ({ ...p, confirmPassword: e.target.value }))}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+        <button
+          type="submit"
+          disabled={savingPw}
+          className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+        >
+          {savingPw ? "Updating..." : "Update Password"}
         </button>
       </form>
     </div>

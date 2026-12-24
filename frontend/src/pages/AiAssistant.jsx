@@ -1,17 +1,35 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, FileText, RotateCcw, Send, Trash2, Upload } from "lucide-react";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import SafeMessageText from "../components/SafeMessageText";
 
-const starterQuestions = [
-  "What are the hospital OPD timings?",
-  "Which doctors are currently available?",
-  "Do I have any unpaid invoices or upcoming appointments?",
-  "What documents are needed for inpatient admission?",
-];
+const starterQuestionsByRole = {
+  patient: [
+    "What are the hospital OPD timings?",
+    "Which doctors are currently available?",
+    "Do I have any unpaid invoices or upcoming appointments?",
+    "What documents are needed for inpatient admission?",
+  ],
+  doctor: [
+    "What are the hospital OPD timings and departments?",
+    "Which specialists are currently available?",
+    "What is our inpatient admission policy?",
+    "Explain billing & insurance policy rules.",
+  ],
+  admin: [
+    "Summarize admission and billing policy guidelines.",
+    "Which doctors are currently available?",
+    "What are the hospital OPD timings?",
+    "List departments and services offered.",
+  ],
+};
+
+const makeMsgId = () => `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const INITIAL_MESSAGE = {
+  id: "msg-welcome",
   role: "assistant",
   text: "Hello! I am the MediCore AI Assistant. Ask me about hospital departments, OPD timings, live doctor availability, your appointments/billing, or policies.",
   sources: [],
@@ -20,7 +38,8 @@ const INITIAL_MESSAGE = {
 export default function AiAssistant() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const isStaff = user?.role === "doctor" || user?.role === "admin";
+  const isAdmin = user?.role === "admin";
+  const starterQuestions = starterQuestionsByRole[user?.role] || starterQuestionsByRole.patient;
   const storageKey = `medicore_ai_chat_${user?.id || user?._id || "guest"}`;
 
   const [messages, setMessages] = useState(() => {
@@ -28,7 +47,9 @@ export default function AiAssistant() {
       const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((m, i) => ({ id: m.id || `msg-restored-${i}`, ...m }));
+        }
       }
     } catch {
       // ignore storage errors
@@ -41,6 +62,8 @@ export default function AiAssistant() {
   const [documents, setDocuments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [docFeedback, setDocFeedback] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState("");
+  const messagesEndRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -48,6 +71,7 @@ export default function AiAssistant() {
     } catch {
       // ignore quota errors
     }
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, storageKey]);
 
   const loadServiceInfo = async () => {
@@ -78,7 +102,7 @@ export default function AiAssistant() {
     if (!question || sending) return;
 
     const history = messages.map((m) => ({ role: m.role, text: m.text }));
-    setMessages((prev) => [...prev, { role: "user", text: question, sources: [] }]);
+    setMessages((prev) => [...prev, { id: makeMsgId(), role: "user", text: question, sources: [] }]);
     setInput("");
     setSending(true);
 
@@ -87,6 +111,7 @@ export default function AiAssistant() {
       setMessages((prev) => [
         ...prev,
         {
+          id: makeMsgId(),
           role: "assistant",
           text: res.data.answer || "No response received.",
           sources: res.data.sources || [],
@@ -97,6 +122,7 @@ export default function AiAssistant() {
       setMessages((prev) => [
         ...prev,
         {
+          id: makeMsgId(),
           role: "assistant",
           text:
             err.response?.data?.message ||
@@ -144,6 +170,8 @@ export default function AiAssistant() {
   const handleDeleteDoc = async (docId) => {
     try {
       await api.delete(`/ai/documents/${docId}`);
+      setConfirmDeleteId("");
+      setDocFeedback("Document removed from knowledge base.");
       await loadServiceInfo();
     } catch (err) {
       setDocFeedback(err.response?.data?.message || "Failed to delete document.");
@@ -185,8 +213,8 @@ export default function AiAssistant() {
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="flex h-[540px] flex-col rounded-xl border border-slate-200 bg-white lg:col-span-2">
           <div className="flex-1 space-y-3 overflow-y-auto p-4">
-            {messages.map((m, idx) => (
-              <div key={idx} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+            {messages.map((m) => (
+              <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
                 <div
                   className={`max-w-[85%] rounded-xl px-4 py-2.5 text-sm ${
                     m.role === "user"
@@ -196,7 +224,11 @@ export default function AiAssistant() {
                       : "bg-slate-100 text-slate-800"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{m.text}</p>
+                  {m.role === "assistant" ? (
+                    <SafeMessageText text={m.text} />
+                  ) : (
+                    <p className="whitespace-pre-wrap">{m.text}</p>
+                  )}
                   {m.suggestedAction?.route && (
                     <button
                       type="button"
@@ -221,6 +253,7 @@ export default function AiAssistant() {
                 </div>
               </div>
             )}
+            <div ref={messagesEndRef} />
           </div>
 
           <div className="flex flex-wrap gap-1.5 border-t border-slate-100 px-3 py-2">
@@ -261,7 +294,7 @@ export default function AiAssistant() {
             <p className="text-xs text-slate-500">Indexed documents used by the RAG assistant.</p>
           </div>
 
-          {isStaff && (
+          {isAdmin && (
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-teal-400 bg-teal-50/50 px-3 py-2.5 text-xs font-medium text-teal-700 hover:bg-teal-50">
               <Upload className="h-4 w-4" />
               {uploading ? "Indexing document..." : "Upload PDF / TXT / MD"}
@@ -289,16 +322,34 @@ export default function AiAssistant() {
                       <p className="text-[11px] text-slate-500">{doc.chunks} chunks</p>
                     </div>
                   </div>
-                  {isStaff && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteDoc(doc.doc_id)}
-                      className="text-slate-400 hover:text-red-600"
-                      title="Remove document"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  {isAdmin &&
+                    (confirmDeleteId === doc.doc_id ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDoc(doc.doc_id)}
+                          className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-red-700"
+                        >
+                          Remove
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId("")}
+                          className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] text-slate-600"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(doc.doc_id)}
+                        className="text-slate-400 hover:text-red-600"
+                        title="Remove document"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ))}
                 </li>
               ))}
             </ul>

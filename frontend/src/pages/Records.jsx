@@ -10,7 +10,8 @@ export default function Records() {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedPatientFilter = searchParams.get("patientId") || "";
-  const isStaff = user?.role === "doctor" || user?.role === "admin";
+  const isDoctor = user?.role === "doctor";
+  const isStaff = isDoctor || user?.role === "admin";
 
   const [records, setRecords] = useState([]);
   const [patients, setPatients] = useState([]);
@@ -42,7 +43,13 @@ export default function Records() {
     api
       .get("/records", { params })
       .then((res) => setRecords(res.data))
-      .catch(() => setRecords([]))
+      .catch((err) => {
+        setRecords([]);
+        setFeedback({
+          type: "error",
+          text: err.response?.data?.message || "Could not load medical records. Please try again.",
+        });
+      })
       .finally(() => setLoading(false));
   };
 
@@ -138,14 +145,15 @@ export default function Records() {
   };
 
   const handleViewLabFile = async (recordId, reportIdx, fileUrl) => {
-    if (fileUrl && /^https?:\/\//i.test(fileUrl)) {
-      window.open(fileUrl, "_blank", "noreferrer");
+    if (fileUrl && /^https:\/\//i.test(fileUrl)) {
+      window.open(fileUrl, "_blank", "noopener,noreferrer");
       return;
     }
     try {
       const res = await api.get(`/records/${recordId}/lab-reports/${reportIdx}/file`, { responseType: "blob" });
       const url = URL.createObjectURL(res.data);
-      window.open(url, "_blank", "noreferrer");
+      window.open(url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch {
       setFeedback({ type: "error", text: "Lab report file could not be loaded." });
     }
@@ -181,15 +189,17 @@ export default function Records() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={explainLang}
-            onChange={(e) => setExplainLang(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
-            title="AI Explainer Language"
-          >
-            <option value="english">AI Explain: English</option>
-            <option value="malayalam">AI Explain: Manglish</option>
-          </select>
+          {user?.role !== "admin" && (
+            <select
+              value={explainLang}
+              onChange={(e) => setExplainLang(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+              title="AI Explainer Language"
+            >
+              <option value="english">AI Explain: English</option>
+              <option value="malayalam">AI Explain: Manglish</option>
+            </select>
+          )}
 
           {isStaff && (
             <select
@@ -208,7 +218,7 @@ export default function Records() {
               ))}
             </select>
           )}
-          {isStaff && (
+          {isDoctor && (
             <button
               type="button"
               onClick={() => setShowForm((v) => !v)}
@@ -231,7 +241,7 @@ export default function Records() {
         </div>
       )}
 
-      {showForm && isStaff && (
+      {showForm && isDoctor && (
         <form onSubmit={handleCreateRecord} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="font-semibold text-slate-900">Create Medical Record</h2>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -383,15 +393,17 @@ export default function Records() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleExplainRecord(rec._id)}
-                    disabled={explainingId === rec._id}
-                    className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {explainingId === rec._id ? "Explaining..." : "Explain Simply"}
-                  </button>
+                  {user?.role !== "admin" && (
+                    <button
+                      type="button"
+                      onClick={() => handleExplainRecord(rec._id)}
+                      disabled={explainingId === rec._id}
+                      className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {explainingId === rec._id ? "Explaining..." : "Explain Simply"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleDownloadPdf(rec._id)}
@@ -399,7 +411,7 @@ export default function Records() {
                   >
                     <Download className="h-3.5 w-3.5" /> Rx PDF
                   </button>
-                  {isStaff && (
+                  {isDoctor && (
                     <button
                       type="button"
                       onClick={() => {
@@ -479,9 +491,18 @@ export default function Records() {
                   <div className="space-y-1.5">
                     {rec.labReports.map((rep, idx) => (
                       <div key={idx} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                        <div>
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-slate-800">{rep.title}</span>
-                          {rep.notes && <span className="ml-2 text-slate-500">— {rep.notes}</span>}
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                              rep.uploadedBy === "patient"
+                                ? "bg-amber-50 text-amber-700"
+                                : "bg-teal-50 text-teal-700"
+                            }`}
+                          >
+                            {rep.uploadedBy === "patient" ? "Patient Uploaded" : rep.uploadedBy === "admin" ? "Hospital Lab" : "Doctor"}
+                          </span>
+                          {rep.notes && <span className="text-slate-500">— {rep.notes}</span>}
                         </div>
                         {rep.fileUrl && (
                           <button
@@ -508,53 +529,53 @@ export default function Records() {
                 </div>
               )}
 
-              {isStaff && (
-                <div className="border-t border-slate-100 pt-3">
-                  {labUpload.recordId === rec._id ? (
-                    <form onSubmit={(e) => handleUploadLab(e, rec._id)} className="grid gap-2 sm:grid-cols-4">
-                      <input
-                        required
-                        value={labUpload.title}
-                        onChange={(e) => setLabUpload((p) => ({ ...p, title: e.target.value }))}
-                        placeholder="Report title (e.g. Blood CBC)"
-                        className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        value={labUpload.notes}
-                        onChange={(e) => setLabUpload((p) => ({ ...p, notes: e.target.value }))}
-                        placeholder="Findings / notes"
-                        className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        type="file"
-                        accept=".pdf,.png,.jpg,.jpeg,.webp"
-                        onChange={(e) => setLabUpload((p) => ({ ...p, file: e.target.files?.[0] || null }))}
-                        className="text-xs file:mr-2 file:rounded file:border-0 file:bg-teal-50 file:px-2 file:py-1 file:text-teal-700"
-                      />
-                      <div className="flex gap-2">
-                        <button type="submit" className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white">
-                          Upload
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setLabUpload({ recordId: "", title: "", notes: "", file: null })}
-                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setLabUpload({ recordId: rec._id, title: "", notes: "", file: null })}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:underline"
-                    >
-                      <Paperclip className="h-3.5 w-3.5" /> Attach Lab Report
-                    </button>
-                  )}
-                </div>
-              )}
+              <div className="border-t border-slate-100 pt-3">
+                {labUpload.recordId === rec._id ? (
+                  <form onSubmit={(e) => handleUploadLab(e, rec._id)} className="grid gap-2 sm:grid-cols-4">
+                    <input
+                      required
+                      value={labUpload.title}
+                      onChange={(e) => setLabUpload((p) => ({ ...p, title: e.target.value }))}
+                      placeholder={user?.role === "patient" ? "External report (e.g. Outside Blood CBC)" : "Report title (e.g. Blood CBC)"}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      value={labUpload.notes}
+                      onChange={(e) => setLabUpload((p) => ({ ...p, notes: e.target.value }))}
+                      placeholder={user?.role === "patient" ? "Lab name / date / note" : "Findings / notes"}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="file"
+                      required={user?.role === "patient"}
+                      accept=".pdf,.png,.jpg,.jpeg,.webp"
+                      onChange={(e) => setLabUpload((p) => ({ ...p, file: e.target.files?.[0] || null }))}
+                      className="text-xs file:mr-2 file:rounded file:border-0 file:bg-teal-50 file:px-2 file:py-1 file:text-teal-700"
+                    />
+                    <div className="flex gap-2">
+                      <button type="submit" className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white">
+                        Upload
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLabUpload({ recordId: "", title: "", notes: "", file: null })}
+                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setLabUpload({ recordId: rec._id, title: "", notes: "", file: null })}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:underline"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />{" "}
+                    {user?.role === "patient" ? "Attach External Lab Report" : "Attach Lab Report"}
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>

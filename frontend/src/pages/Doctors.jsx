@@ -127,7 +127,11 @@ export default function Doctors() {
                     doc.isAvailable && (
                       <button
                         type="button"
-                        onClick={() => navigate("/appointments", { state: { doctorId: doc._id } })}
+                        onClick={() =>
+                          navigate("/appointments", {
+                            state: { doctorId: doc._id, openBooking: user?.role === "admin" },
+                          })
+                        }
                         className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-600 py-2 text-xs font-medium text-white hover:bg-teal-700"
                       >
                         <CalendarPlus className="h-3.5 w-3.5" />

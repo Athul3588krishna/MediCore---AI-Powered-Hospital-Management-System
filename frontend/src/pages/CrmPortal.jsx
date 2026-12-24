@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, BellRing, MessageSquare, PhoneCall, Plus, UserCheck } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { AlertTriangle, BellRing, CalendarPlus, MessageSquare, PhoneCall, Plus, UserCheck } from "lucide-react";
 import api from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { useRealtime } from "../hooks/useRealtime";
@@ -27,7 +28,9 @@ const priorityBadge = {
 
 export default function CrmPortal() {
   const { user } = useAuth();
-  const [tab, setTab] = useState("leads");
+  const navigate = useNavigate();
+  const isAdmin = user?.role === "admin";
+  const [tab, setTab] = useState(isAdmin ? "leads" : "followups");
   const [leads, setLeads] = useState([]);
   const [followUps, setFollowUps] = useState([]);
   const [feedbackList, setFeedbackList] = useState([]);
@@ -39,7 +42,9 @@ export default function CrmPortal() {
   const [banner, setBanner] = useState("");
 
   const loadAll = () => {
-    api.get("/crm/leads").then((r) => setLeads(r.data)).catch(() => {});
+    if (isAdmin) {
+      api.get("/crm/leads").then((r) => setLeads(r.data)).catch(() => {});
+    }
     api.get("/crm/followups").then((r) => setFollowUps(r.data)).catch(() => {});
     api.get("/crm/feedback").then((r) => setFeedbackList(r.data)).catch(() => {});
     api.get("/crm/tickets").then((r) => setTickets(r.data)).catch(() => {});
@@ -48,7 +53,7 @@ export default function CrmPortal() {
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [isAdmin]);
 
   useRealtime((evt) => {
     if (["lead:created", "lead:updated", "feedback:created", "ticket:updated"].includes(evt.type)) {
@@ -113,7 +118,7 @@ export default function CrmPortal() {
 
         <div className="flex flex-wrap gap-1.5">
           {[
-            { id: "leads", label: `Leads (${leads.length})`, icon: PhoneCall },
+            ...(isAdmin ? [{ id: "leads", label: `Leads (${leads.length})`, icon: PhoneCall }] : []),
             { id: "followups", label: `Follow-ups (${followUps.length})`, icon: BellRing },
             { id: "feedback", label: `Feedback & Sentiment (${feedbackList.length})`, icon: AlertTriangle },
             { id: "tickets", label: `Support Tickets (${tickets.length})`, icon: MessageSquare },
@@ -135,7 +140,7 @@ export default function CrmPortal() {
 
       {banner && <div className="rounded-lg bg-teal-50 px-4 py-2 text-sm text-teal-800">{banner}</div>}
 
-      {tab === "leads" && (
+      {isAdmin && tab === "leads" && (
         <div className="space-y-5">
           <form onSubmit={handleCreateLead} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-5">
             <input
@@ -199,7 +204,7 @@ export default function CrmPortal() {
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">{lead.notes || "—"}</td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${leadBadge[lead.status]}`}>
                             {lead.status}
                           </span>
@@ -214,6 +219,22 @@ export default function CrmPortal() {
                               </option>
                             ))}
                           </select>
+                          {lead.status !== "converted" && lead.status !== "closed" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate("/appointments", {
+                                  state: {
+                                    openBooking: true,
+                                    leadReason: `CRM Lead: ${lead.name} (${lead.phone}) — ${lead.department}${lead.notes ? ` • ${lead.notes}` : ""}`,
+                                  },
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded bg-teal-50 px-2 py-1 text-xs font-medium text-teal-800 hover:bg-teal-100"
+                            >
+                              <CalendarPlus className="h-3.5 w-3.5" /> Book Slot
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

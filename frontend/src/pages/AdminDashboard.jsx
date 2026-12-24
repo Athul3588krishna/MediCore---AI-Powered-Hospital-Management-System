@@ -1,17 +1,27 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, DollarSign, ShieldCheck, TrendingUp, Users } from "lucide-react";
+import { AlertCircle, CheckCircle2, DollarSign, Edit3, ShieldCheck, TrendingUp, Users, X } from "lucide-react";
 import api from "../services/api";
+import ConfirmDialog from "../components/ConfirmDialog";
 
 export default function AdminDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [verifyingId, setVerifyingId] = useState("");
+  const [unverifyTarget, setUnverifyTarget] = useState(null);
+  const [editingDoctor, setEditingDoctor] = useState(null);
+  const [editForm, setEditForm] = useState({ specialization: "", licenseNumber: "", consultationFee: "" });
+  const [savingDoctor, setSavingDoctor] = useState(false);
 
   const loadAnalytics = () => {
     setLoading(true);
+    setError("");
     api
       .get("/admin/analytics")
       .then((res) => setData(res.data))
-      .catch(() => setData(null))
+      .catch((err) => {
+        setError(err.response?.data?.message || "Unable to load admin analytics.");
+      })
       .finally(() => setLoading(false));
   };
 
@@ -20,15 +30,64 @@ export default function AdminDashboard() {
   }, []);
 
   const toggleVerify = async (doctorId, current) => {
-    await api.patch(`/admin/doctors/${doctorId}/verify`, { isVerified: !current });
-    loadAnalytics();
+    setError("");
+    setVerifyingId(doctorId);
+    try {
+      await api.patch(`/admin/doctors/${doctorId}/verify`, { isVerified: !current });
+      loadAnalytics();
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to update doctor verification status.");
+    } finally {
+      setVerifyingId("");
+    }
+  };
+
+  const openEditDoctor = (doctor) => {
+    setError("");
+    setEditingDoctor(doctor);
+    setEditForm({
+      specialization: doctor.specialization || "",
+      licenseNumber: doctor.licenseNumber || "",
+      consultationFee: String(doctor.consultationFee ?? 500),
+    });
+  };
+
+  const handleSaveDoctor = async (e) => {
+    e.preventDefault();
+    if (!editingDoctor) return;
+    setError("");
+    setSavingDoctor(true);
+    try {
+      await api.put(`/doctors/${editingDoctor._id}`, {
+        specialization: editForm.specialization.trim(),
+        licenseNumber: editForm.licenseNumber.trim(),
+        consultationFee: Number(editForm.consultationFee),
+      });
+      setEditingDoctor(null);
+      loadAnalytics();
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to update doctor details.");
+    } finally {
+      setSavingDoctor(false);
+    }
   };
 
   if (loading && !data) {
     return <p className="text-sm text-slate-500">Loading Admin Analytics...</p>;
   }
   if (!data) {
-    return <p className="text-sm text-red-600">Unable to load admin analytics.</p>;
+    return (
+      <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+        <p>{error || "Unable to load admin analytics."}</p>
+        <button
+          type="button"
+          onClick={loadAnalytics}
+          className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+        >
+          Retry
+        </button>
+      </div>
+    );
   }
 
   const { overview, revenue, appointmentsByStatus, crmFunnel, feedbackStats, ticketStats, doctors, recentAuditLogs } = data;
@@ -43,12 +102,21 @@ export default function AdminDashboard() {
         </p>
       </div>
 
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-5">
           <div>
             <p className="text-xs text-slate-500">Collected Revenue</p>
             <p className="mt-1 text-2xl font-bold text-slate-900">₹{revenue.paidTotal}</p>
-            <p className="text-xs text-amber-600">Unpaid: ₹{revenue.unpaidTotal}</p>
+            <p className="text-xs text-amber-600">
+              Unpaid: ₹{revenue.unpaidTotal}
+              {revenue.refundedTotal > 0 ? ` • Refunded: ₹${revenue.refundedTotal}` : ""}
+            </p>
           </div>
           <div className="rounded-xl bg-emerald-50 p-3 text-emerald-700">
             <DollarSign className="h-6 w-6" />
@@ -163,26 +231,129 @@ export default function AdminDashboard() {
                   <p className="text-xs text-slate-500">
                     {d.specialization} • ₹{d.consultationFee}
                   </p>
+                  {d.licenseNumber ? (
+                    <p className="mt-0.5 font-mono text-[11px] text-slate-600">Reg: {d.licenseNumber}</p>
+                  ) : (
+                    <p className="mt-0.5 text-[11px] text-slate-400">Reg: Not provided</p>
+                  )}
                   {!d.isVerified && (
                     <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
                       Pending Approval
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => toggleVerify(d._id, d.isVerified)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium ${
-                    d.isVerified ? "bg-emerald-50 text-emerald-700" : "bg-amber-600 text-white hover:bg-amber-700"
-                  }`}
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {d.isVerified ? "Verified" : "Approve"}
-                </button>
+                <div className="flex flex-col items-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={verifyingId === d._id}
+                    onClick={() => (d.isVerified ? setUnverifyTarget(d) : toggleVerify(d._id, false))}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
+                      d.isVerified ? "bg-emerald-50 text-emerald-700" : "bg-amber-600 text-white hover:bg-amber-700"
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {verifyingId === d._id ? "Saving..." : d.isVerified ? "Verified" : "Approve"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditDoctor(d)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <Edit3 className="h-3 w-3" /> Edit Fee / Spec
+                  </button>
+                </div>
               </div>
             ))}
         </div>
       </div>
+
+      {editingDoctor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <form
+            onSubmit={handleSaveDoctor}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-semibold text-slate-900">Edit Doctor Governance Fields</h3>
+                <p className="text-xs text-slate-500">{editingDoctor.name} • {editingDoctor.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDoctor(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Specialization</label>
+                <input
+                  required
+                  value={editForm.specialization}
+                  onChange={(e) => setEditForm((p) => ({ ...p, specialization: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Medical License / Reg. Number</label>
+                <input
+                  value={editForm.licenseNumber}
+                  onChange={(e) => setEditForm((p) => ({ ...p, licenseNumber: e.target.value }))}
+                  placeholder="e.g., TCMC-41021"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">Consultation Fee (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  required
+                  value={editForm.consultationFee}
+                  onChange={(e) => setEditForm((p) => ({ ...p, consultationFee: e.target.value }))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingDoctor(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingDoctor}
+                className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+              >
+                {savingDoctor ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(unverifyTarget)}
+        title="Revoke Doctor Verification?"
+        message={`${unverifyTarget?.name || "This doctor"} will be hidden from the patient directory and blocked from receiving new bookings until re-approved.`}
+        confirmLabel="Revoke Verification"
+        tone="warning"
+        loading={Boolean(unverifyTarget && verifyingId === unverifyTarget._id)}
+        onConfirm={async () => {
+          const target = unverifyTarget;
+          setUnverifyTarget(null);
+          if (target) await toggleVerify(target._id, true);
+        }}
+        onClose={() => setUnverifyTarget(null)}
+      />
 
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="mb-3 font-semibold text-slate-900">Clinical & Financial Audit Trail</h2>
