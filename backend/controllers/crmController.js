@@ -6,65 +6,28 @@ const Patient = require("../models/Patient");
 const Doctor = require("../models/Doctor");
 const { assertValidObjectId } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
+const { notifyUsers } = require("../utils/notifier");
 const { broadcastEvent } = require("../utils/realtimeHub");
-const { assertDoctorHasPatientBooking } = require("../utils/doctorScope");
+const { getDoctorBookedPatientIds, assertDoctorHasPatientBooking } = require("../utils/doctorScope");
+const { fetchAi, localSentimentFallback } = require("../services/aiClient");
 
-const getAiBaseUrl = () => (process.env.AI_SERVICE_URL || "http://localhost:8000").replace(/\/$/, "");
-
-const localSentimentFallback = (text, rating) => {
-    const lower = String(text || "").toLowerCase();
-    const negWords = ["bad", "worst", "rude", "delay", "waiting", "wrong", "overcharged", "error", "complaint", "poor", "slow", "urgent"];
-    const posWords = ["good", "great", "excellent", "helpful", "friendly", "fast", "smooth", "caring", "satisfied", "best"];
-    const urgentWords = ["urgent", "immediately", "overcharged", "wrong bill", "critical", "serious", "rude"];
-
-    const negHits = negWords.filter((w) => lower.includes(w)).length;
-    const posHits = posWords.filter((w) => lower.includes(w)).length;
-    const urgentHits = urgentWords.filter((w) => lower.includes(w)).length;
-
-    let sentiment = "neutral";
-    if ((rating !== undefined && rating !== null && Number(rating) <= 2) || negHits > posHits || urgentHits > 0) {
-        sentiment = "negative";
-    } else if ((rating !== undefined && rating !== null && Number(rating) >= 4) || posHits > negHits) {
-        sentiment = "positive";
-    }
-
-    let urgency = "low";
-    if (urgentHits > 0 || Number(rating) === 1 || negHits >= 2) urgency = "high";
-    else if (sentiment === "negative") urgency = "normal";
-
-    const tags = [];
-    if (/bill|invoice|charge|payment|refund|fee/.test(lower)) tags.push("billing");
-    if (/wait|delay|late|queue|slot|appointment/.test(lower)) tags.push("scheduling");
-    if (/doctor|nurse|staff|rude|helpful|care/.test(lower)) tags.push("staff_care");
-    if (tags.length === 0) tags.push("general");
-
-    return {
-        sentiment,
-        urgency,
-        tags,
-        suggested_action:
-            urgency === "high"
-                ? "Escalate to Admin & schedule immediate patient callback"
-                : sentiment === "negative"
-                ? "Assign to CRM staff for follow-up"
-                : "Acknowledge feedback in CRM log",
-    };
-};
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VALID_LEAD_STATUSES = ["new", "contacted", "booked", "converted", "closed"];
+const VALID_LEAD_SOURCES = ["web_form", "ai_chat", "phone", "walk_in"];
+const VALID_FOLLOWUP_STATUSES = ["pending", "completed", "missed"];
+const VALID_TICKET_STATUSES = ["open", "in_progress", "resolved", "closed"];
+const VALID_TICKET_PRIORITIES = ["low", "normal", "high", "urgent"];
+const VALID_TICKET_CATEGORIES = ["billing", "appointment", "medical_record", "service", "other"];
 
 const analyzeSentimentSafe = async (text, rating, category = "feedback") => {
     try {
-        const headers = { "Content-Type": "application/json" };
-        if (process.env.AI_INTERNAL_SECRET) {
-            headers["X-Internal-Secret"] = process.env.AI_INTERNAL_SECRET;
-        }
-        const res = await fetch(`${getAiBaseUrl()}/api/ai/analyze-sentiment`, {
+        const { response, data } = await fetchAi("/api/ai/analyze-sentiment", {
             method: "POST",
-            headers,
-            body: JSON.stringify({ text, rating, category }),
-            signal: AbortSignal.timeout(2500),
+            body: { text, rating, category },
+            timeoutMs: 2500,
         });
-        if (res.ok) {
-            return await res.json();
+        if (response.ok) {
+            return data;
         }
     } catch {
         // Fallback locally if AI service is offline
@@ -79,18 +42,29 @@ const createLead = async (req, res) => {
     if (!name || !String(name).trim() || !phone || !String(phone).trim()) {
         return res.status(400).json({ message: "Visitor name and phone number are required" });
     }
+    const cleanPhone = String(phone).trim();
+    if (cleanPhone.length < 7 || cleanPhone.length > 25) {
+        return res.status(400).json({ message: "Please provide a valid phone number" });
+    }
+    let cleanEmail;
+    if (email && String(email).trim()) {
+        cleanEmail = String(email).trim().toLowerCase();
+        if (!EMAIL_RE.test(cleanEmail)) {
+            return res.status(400).json({ message: "Please provide a valid email address" });
+        }
+    }
     if (preferredDoctor) {
         assertValidObjectId(preferredDoctor, "doctor ID");
     }
 
     const lead = await Lead.create({
-        name: String(name).trim(),
-        email: email ? String(email).trim().toLowerCase() : undefined,
-        phone: String(phone).trim(),
-        department: department ? String(department).trim() : "General Medicine",
+        name: String(name).trim().slice(0, 120),
+        email: cleanEmail,
+        phone: cleanPhone,
+        department: department ? String(department).trim().slice(0, 100) : "General Medicine",
         preferredDoctor: preferredDoctor || undefined,
-        source: ["web_form", "ai_chat", "phone", "walk_in"].includes(source) ? source : "web_form",
-        notes: notes ? String(notes).trim() : undefined,
+        source: VALID_LEAD_SOURCES.includes(source) ? source : "web_form",
+        notes: notes ? String(notes).trim().slice(0, 1000) : undefined,
     });
 
     await recordAudit({
@@ -100,7 +74,7 @@ const createLead = async (req, res) => {
         resourceId: lead._id,
         details: `${lead.name} (${lead.department})`,
     });
-    broadcastEvent("lead:created", { leadId: String(lead._id), department: lead.department });
+    broadcastEvent("lead:created", { leadId: String(lead._id), department: lead.department }, { roles: ["admin"] });
 
     res.status(201).json(lead);
 };
@@ -108,7 +82,11 @@ const createLead = async (req, res) => {
 const getLeads = async (req, res) => {
     const filter = {};
     if (req.query.status) {
-        filter.status = req.query.status;
+        const status = String(req.query.status).trim();
+        if (!VALID_LEAD_STATUSES.includes(status)) {
+            return res.status(400).json({ message: "Invalid lead status filter" });
+        }
+        filter.status = status;
     }
     const leads = await Lead.find(filter)
         .populate({ path: "preferredDoctor", populate: { path: "user", select: "name" } })
@@ -124,15 +102,14 @@ const updateLead = async (req, res) => {
     }
 
     const { status, notes, followUpDate, department } = req.body;
-    const validStatuses = ["new", "contacted", "booked", "converted", "closed"];
-    if (status && !validStatuses.includes(status)) {
+    if (status && !VALID_LEAD_STATUSES.includes(status)) {
         return res.status(400).json({ message: "Invalid lead status" });
     }
 
     if (status) lead.status = status;
-    if (notes !== undefined) lead.notes = String(notes).trim();
+    if (notes !== undefined) lead.notes = String(notes).trim().slice(0, 1000);
     if (followUpDate !== undefined) lead.followUpDate = followUpDate ? new Date(followUpDate) : undefined;
-    if (department) lead.department = String(department).trim();
+    if (department) lead.department = String(department).trim().slice(0, 100);
 
     await lead.save();
     await lead.populate({ path: "preferredDoctor", populate: { path: "user", select: "name" } });
@@ -144,7 +121,7 @@ const updateLead = async (req, res) => {
         resourceId: lead._id,
         details: `Status: ${lead.status}`,
     });
-    broadcastEvent("lead:updated", { leadId: String(lead._id), status: lead.status });
+    broadcastEvent("lead:updated", { leadId: String(lead._id), status: lead.status }, { roles: ["admin"] });
 
     res.json(lead);
 };
@@ -173,25 +150,33 @@ const getFollowUps = async (req, res) => {
 const createFollowUp = async (req, res) => {
     const { patientId, doctorId, appointmentId, reason, dueDate, notes } = req.body;
     assertValidObjectId(patientId, "patient ID");
+    if (appointmentId) {
+        assertValidObjectId(appointmentId, "appointment ID");
+    }
     if (!reason || !String(reason).trim() || !dueDate) {
         return res.status(400).json({ message: "Patient, reason, and due date are required" });
+    }
+    const parsedDueDate = new Date(dueDate);
+    if (Number.isNaN(parsedDueDate.getTime())) {
+        return res.status(400).json({ message: "Invalid due date" });
     }
 
     let resolvedDoctorId = doctorId;
     if (req.user.role === "doctor") {
         const { doctor } = await assertDoctorHasPatientBooking(req.user._id, patientId);
-        if (!resolvedDoctorId) {
-            resolvedDoctorId = doctor._id;
-        }
+        // Prevent doctors from assigning follow-ups under another doctor's identity
+        resolvedDoctorId = doctor._id;
+    } else if (resolvedDoctorId) {
+        assertValidObjectId(resolvedDoctorId, "doctor ID");
     }
 
     const followUp = await FollowUp.create({
         patient: patientId,
         doctor: resolvedDoctorId || undefined,
         appointment: appointmentId || undefined,
-        reason: String(reason).trim(),
-        dueDate: new Date(dueDate),
-        notes: notes ? String(notes).trim() : undefined,
+        reason: String(reason).trim().slice(0, 500),
+        dueDate: parsedDueDate,
+        notes: notes ? String(notes).trim().slice(0, 1000) : undefined,
         createdBy: req.user._id,
     });
 
@@ -210,14 +195,25 @@ const updateFollowUp = async (req, res) => {
         return res.status(404).json({ message: "Follow-up not found" });
     }
 
+    if (req.user.role === "doctor") {
+        const { doctor, bookedPatientIds } = await getDoctorBookedPatientIds(req.user._id);
+        const ownsFollowUp = doctor && followUp.doctor && String(followUp.doctor) === String(doctor._id);
+        const hasBooking = bookedPatientIds.includes(String(followUp.patient));
+        if (!ownsFollowUp && !hasBooking) {
+            return res.status(403).json({
+                message: "Forbidden: cannot modify another doctor's patient follow-up",
+            });
+        }
+    }
+
     const { status, reminderSent, notes } = req.body;
-    if (status && !["pending", "completed", "missed"].includes(status)) {
+    if (status && !VALID_FOLLOWUP_STATUSES.includes(status)) {
         return res.status(400).json({ message: "Invalid follow-up status" });
     }
 
     if (status) followUp.status = status;
     if (reminderSent !== undefined) followUp.reminderSent = Boolean(reminderSent);
-    if (notes !== undefined) followUp.notes = String(notes).trim();
+    if (notes !== undefined) followUp.notes = String(notes).trim().slice(0, 1000);
 
     await followUp.save();
     await followUp.populate([
@@ -270,7 +266,7 @@ const createFeedback = async (req, res) => {
         doctor: doctorId || undefined,
         appointment: appointmentId || undefined,
         rating: numericRating,
-        comment: String(comment).trim(),
+        comment: String(comment).trim().slice(0, 2000),
         sentiment: aiAnalysis.sentiment,
         urgency: aiAnalysis.urgency,
         tags: aiAnalysis.tags || [],
@@ -290,7 +286,18 @@ const createFeedback = async (req, res) => {
         resourceId: feedback._id,
         details: `Rating ${numericRating}/5, Sentiment: ${feedback.sentiment}`,
     });
-    broadcastEvent("feedback:created", { feedbackId: String(feedback._id), escalated });
+
+    const targetUserIds = [req.user._id, feedback.doctor?.user?._id].filter(Boolean).map(String);
+    broadcastEvent("feedback:created", { feedbackId: String(feedback._id), escalated }, { roles: ["admin"], userIds: targetUserIds });
+    if (escalated) {
+        await notifyUsers({
+            roles: ["admin"],
+            type: "feedback_escalated",
+            title: "Escalated Negative Feedback",
+            message: `Rating ${numericRating}/5 flagged as ${aiAnalysis.urgency} urgency — review in CRM.`,
+            link: "/crm",
+        });
+    }
 
     res.status(201).json(feedback);
 };
@@ -302,7 +309,7 @@ const updateFeedback = async (req, res) => {
         return res.status(404).json({ message: "Feedback not found" });
     }
     if (req.body.escalated !== undefined) feedback.escalated = Boolean(req.body.escalated);
-    if (req.body.adminNote !== undefined) feedback.adminNote = String(req.body.adminNote).trim();
+    if (req.body.adminNote !== undefined) feedback.adminNote = String(req.body.adminNote).trim().slice(0, 1000);
     await feedback.save();
     res.json(feedback);
 };
@@ -313,6 +320,15 @@ const getTickets = async (req, res) => {
     const filter = {};
     if (req.user.role === "patient") {
         filter.user = req.user._id;
+    } else if (req.user.role === "doctor") {
+        const { doctor, bookedPatientIds } = await getDoctorBookedPatientIds(req.user._id);
+        if (!doctor || doctor.isVerified === false) {
+            filter.user = req.user._id;
+        } else if (bookedPatientIds.length > 0) {
+            filter.$or = [{ user: req.user._id }, { patient: { $in: bookedPatientIds } }];
+        } else {
+            filter.user = req.user._id;
+        }
     }
 
     const tickets = await Ticket.find(filter)
@@ -335,9 +351,9 @@ const createTicket = async (req, res) => {
     const ticket = await Ticket.create({
         patient: patient?._id,
         user: req.user._id,
-        category: ["billing", "appointment", "medical_record", "service", "other"].includes(category) ? category : "service",
-        subject: String(subject).trim(),
-        description: String(description).trim(),
+        category: VALID_TICKET_CATEGORIES.includes(category) ? category : "service",
+        subject: String(subject).trim().slice(0, 200),
+        description: String(description).trim().slice(0, 2000),
         priority,
         sentiment: analysis.sentiment,
     });
@@ -351,9 +367,23 @@ const createTicket = async (req, res) => {
         resourceId: ticket._id,
         details: `Priority: ${priority}`,
     });
-    broadcastEvent("ticket:updated", { ticketId: String(ticket._id), priority });
+    broadcastEvent(
+        "ticket:updated",
+        { ticketId: String(ticket._id), priority },
+        { roles: ["admin"], userIds: [String(req.user._id)] }
+    );
 
     res.status(201).json(ticket);
+};
+
+const assertDoctorCanAccessTicket = async (user, ticket) => {
+    if (String(ticket.user) === String(user._id)) return;
+    if (!ticket.patient) {
+        const err = new Error("Forbidden: cannot access another user's ticket");
+        err.statusCode = 403;
+        throw err;
+    }
+    await assertDoctorHasPatientBooking(user._id, ticket.patient);
 };
 
 const replyToTicket = async (req, res) => {
@@ -371,12 +401,15 @@ const replyToTicket = async (req, res) => {
     if (req.user.role === "patient" && ticket.user.toString() !== req.user._id.toString()) {
         return res.status(403).json({ message: "Forbidden: cannot reply to another patient's ticket" });
     }
+    if (req.user.role === "doctor") {
+        await assertDoctorCanAccessTicket(req.user, ticket);
+    }
 
     ticket.replies.push({
         sender: req.user._id,
         senderName: req.user.name,
         senderRole: req.user.role,
-        message: String(message).trim(),
+        message: String(message).trim().slice(0, 2000),
     });
     if (req.user.role !== "patient" && ticket.status === "open") {
         ticket.status = "in_progress";
@@ -384,7 +417,20 @@ const replyToTicket = async (req, res) => {
 
     await ticket.save();
     await ticket.populate("user", "name email role");
-    broadcastEvent("ticket:updated", { ticketId: String(ticket._id), status: ticket.status });
+    broadcastEvent(
+        "ticket:updated",
+        { ticketId: String(ticket._id), status: ticket.status },
+        { roles: ["admin"], userIds: [String(ticket.user?._id || ticket.user)] }
+    );
+    if (req.user.role !== "patient") {
+        await notifyUsers({
+            userIds: [ticket.user?._id || ticket.user],
+            type: "ticket_reply",
+            title: `Support Reply: ${ticket.subject.slice(0, 60)}`,
+            message: `${req.user.name} replied to your support ticket.`,
+            link: "/support",
+        });
+    }
 
     res.json(ticket);
 };
@@ -396,11 +442,15 @@ const updateTicketStatus = async (req, res) => {
         return res.status(404).json({ message: "Ticket not found" });
     }
 
+    if (req.user.role === "doctor") {
+        await assertDoctorCanAccessTicket(req.user, ticket);
+    }
+
     const { status, priority } = req.body;
-    if (status && !["open", "in_progress", "resolved", "closed"].includes(status)) {
+    if (status && !VALID_TICKET_STATUSES.includes(status)) {
         return res.status(400).json({ message: "Invalid ticket status" });
     }
-    if (priority && !["low", "normal", "high", "urgent"].includes(priority)) {
+    if (priority && !VALID_TICKET_PRIORITIES.includes(priority)) {
         return res.status(400).json({ message: "Invalid ticket priority" });
     }
 
@@ -416,7 +466,20 @@ const updateTicketStatus = async (req, res) => {
         resourceId: ticket._id,
         details: `Status: ${ticket.status}, Priority: ${ticket.priority}`,
     });
-    broadcastEvent("ticket:updated", { ticketId: String(ticket._id), status: ticket.status });
+    broadcastEvent(
+        "ticket:updated",
+        { ticketId: String(ticket._id), status: ticket.status },
+        { roles: ["admin"], userIds: [String(ticket.user?._id || ticket.user)] }
+    );
+    if (req.user.role !== "patient") {
+        await notifyUsers({
+            userIds: [ticket.user?._id || ticket.user],
+            type: "ticket_status",
+            title: `Ticket Updated: ${ticket.subject.slice(0, 60)}`,
+            message: `Your support ticket status is now ${ticket.status.replace("_", " ")} (${ticket.priority} priority).`,
+            link: "/support",
+        });
+    }
 
     res.json(ticket);
 };

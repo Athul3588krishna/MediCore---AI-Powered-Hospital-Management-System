@@ -8,18 +8,25 @@ const {
     downloadLabReportFile,
     downloadRecordPdf,
 } = require("../controllers/recordController");
-const { protect, authorize } = require("../middleware/authMiddleware");
-const { labReportUpload } = require("../middleware/uploadMiddleware");
+const { protect, authorize, requireVerifiedDoctor } = require("../middleware/authMiddleware");
+const { labReportUpload, verifyLabReportSignature } = require("../middleware/uploadMiddleware");
 
 const router = express.Router();
 
 router.use(protect);
 router.get("/", getRecords);
-router.post("/", authorize("doctor", "admin"), createRecord);
-router.put("/:id", authorize("doctor", "admin"), updateRecord);
+router.post("/", authorize("doctor"), requireVerifiedDoctor, createRecord);
+router.put("/:id", authorize("doctor"), requireVerifiedDoctor, updateRecord);
 router.get("/patient/:patientId", getPatientRecords);
 router.get("/:id/pdf", downloadRecordPdf);
 router.get("/:id/lab-reports/:reportIndex/file", downloadLabReportFile);
-router.post("/:id/lab-reports", authorize("doctor", "admin"), labReportUpload.single("file"), addLabReport);
+router.post(
+    "/:id/lab-reports",
+    authorize("doctor", "admin", "patient"),
+    requireVerifiedDoctor,
+    labReportUpload.single("file"),
+    verifyLabReportSignature,
+    addLabReport
+);
 
 module.exports = router;

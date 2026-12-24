@@ -13,13 +13,30 @@ const invoiceRoutes = require("./routes/invoiceRoutes");
 const aiRoutes = require("./routes/aiRoutes");
 const crmRoutes = require("./routes/crmRoutes");
 const adminRoutes = require("./routes/adminRoutes");
+const notificationRoutes = require("./routes/notificationRoutes");
 const { protect } = require("./middleware/authMiddleware");
+const { securityHeaders, buildCorsOptions } = require("./middleware/securityMiddleware");
+const { createRateLimiter } = require("./middleware/rateLimitMiddleware");
 const { attachWebSocketServer, registerSseClient } = require("./utils/realtimeHub");
 
 const app = express();
+app.disable("x-powered-by");
 
-app.use(cors());
-app.use(express.json());
+if (process.env.TRUST_PROXY) {
+    app.set("trust proxy", process.env.TRUST_PROXY === "true" ? 1 : process.env.TRUST_PROXY);
+}
+
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(express.json({ limit: "1mb" }));
+app.use(
+    "/api",
+    createRateLimiter({
+        windowMs: 60 * 1000,
+        max: Number(process.env.API_RATE_LIMIT_PER_MIN || 300),
+        message: "Too many API requests. Please slow down and try again.",
+    })
+);
 
 app.get("/", (req, res) => {
     res.json({ message: "Welcome to MediCore AI API" });
@@ -40,6 +57,7 @@ app.use("/api/invoices", invoiceRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/crm", crmRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 app.use((req, res) => {
     res.status(404).json({ message: `Route not found: ${req.originalUrl}` });
@@ -72,6 +90,10 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 5000;
 
 if (require.main === module) {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 16) {
+        console.error("FATAL: JWT_SECRET must be set to a strong secret (at least 16 characters).");
+        process.exit(1);
+    }
     connectDB().then(() => {
         const httpServer = http.createServer(app);
         attachWebSocketServer(httpServer);

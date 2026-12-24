@@ -6,27 +6,49 @@ const sanitizePdfText = (value = "") =>
     String(value)
         .replace(/₹/g, "Rs. ")
         .replace(/—|–/g, "-")
+        .replace(/[‘’]/g, "'")
+        .replace(/[“”]/g, '"')
+        .replace(/•/g, "*")
+        .replace(/\t/g, "  ")
         .replace(/[^\x20-\x7E]/g, " ")
         .replace(/\\/g, "\\\\")
         .replace(/\(/g, "\\(")
         .replace(/\)/g, "\\)");
 
 const wrapLine = (text, maxChars = 84) => {
-    const words = String(text || "").split(/\s+/).filter(Boolean);
-    if (words.length === 0) return [""];
-    const lines = [];
-    let current = "";
-    for (const word of words) {
-        const candidate = current ? `${current} ${word}` : word;
-        if (candidate.length <= maxChars) {
-            current = candidate;
-        } else {
-            if (current) lines.push(current);
-            current = word;
+    const paragraphs = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    const allLines = [];
+
+    for (const para of paragraphs) {
+        const words = para.split(/\s+/).filter(Boolean);
+        if (words.length === 0) {
+            allLines.push("");
+            continue;
         }
+        let current = "";
+        for (const word of words) {
+            if (word.length > maxChars) {
+                if (current) {
+                    allLines.push(current);
+                    current = "";
+                }
+                for (let i = 0; i < word.length; i += maxChars) {
+                    allLines.push(word.slice(i, i + maxChars));
+                }
+                continue;
+            }
+            const candidate = current ? `${current} ${word}` : word;
+            if (candidate.length <= maxChars) {
+                current = candidate;
+            } else {
+                if (current) allLines.push(current);
+                current = word;
+            }
+        }
+        if (current) allLines.push(current);
     }
-    if (current) lines.push(current);
-    return lines;
+
+    return allLines.length > 0 ? allLines : [""];
 };
 
 const buildPdfFromLines = (title, lines) => {
@@ -47,12 +69,26 @@ const buildPdfFromLines = (title, lines) => {
         }
     }
 
-    const linesPerPage = 44;
+    // Paginate dynamically based on actual line heights to prevent bottom clipping
+    const topY = 760;
+    const bottomY = 50;
     const pages = [];
-    for (let i = 0; i < wrapped.length; i += linesPerPage) {
-        pages.push(wrapped.slice(i, i + linesPerPage));
+    let currentPage = [];
+    let y = topY;
+
+    for (const item of wrapped) {
+        const lineHeight = item.size >= 14 ? 20 : 15;
+        if (y - lineHeight < bottomY && currentPage.length > 0) {
+            pages.push(currentPage);
+            currentPage = [];
+            y = topY;
+        }
+        currentPage.push({ ...item, y });
+        y -= lineHeight;
     }
-    if (pages.length === 0) pages.push([]);
+    if (currentPage.length > 0 || pages.length === 0) {
+        pages.push(currentPage);
+    }
 
     const objects = [];
     const addObj = (body) => {
@@ -67,13 +103,11 @@ const buildPdfFromLines = (title, lines) => {
 
     for (const pageLines of pages) {
         const streamOps = ["BT"];
-        let y = 760;
         for (const item of pageLines) {
             const fontRef = item.bold ? "/F2" : "/F1";
             streamOps.push(`${fontRef} ${item.size} Tf`);
-            streamOps.push(`1 0 0 1 45 ${y} Tm`);
+            streamOps.push(`1 0 0 1 45 ${item.y} Tm`);
             streamOps.push(`(${sanitizePdfText(item.text)}) Tj`);
-            y -= item.size >= 14 ? 20 : 15;
         }
         streamOps.push("ET");
         const streamStr = streamOps.join("\n");
@@ -136,7 +170,8 @@ const generatePrescriptionPdf = (record) => {
     if (Array.isArray(record.labReports) && record.labReports.length > 0) {
         lines.push("", { text: "Lab Reports", bold: true, size: 11 });
         record.labReports.forEach((lab, idx) => {
-            lines.push(`${idx + 1}. ${lab.title}${lab.notes ? ` - ${lab.notes}` : ""}`);
+            const sourceTag = lab.uploadedBy === "patient" ? " [Patient Uploaded]" : "";
+            lines.push(`${idx + 1}. ${lab.title}${sourceTag}${lab.notes ? ` - ${lab.notes}` : ""}`);
         });
     }
 
@@ -154,16 +189,27 @@ const generateInvoicePdf = (invoice) => {
     const createdStr = invoice.createdAt ? new Date(invoice.createdAt).toLocaleDateString() : new Date().toLocaleDateString();
 
     const lines = [
-        { text: `Invoice #: ${String(invoice._id).slice(-8).toUpperCase()}`, bold: true },
+        { text: `Invoice #: ${invoice.invoiceNumber || String(invoice._id).slice(-8).toUpperCase()}`, bold: true },
         `Issued Date: ${createdStr}`,
         `Patient: ${patientName}${patientEmail ? ` (${patientEmail})` : ""}`,
         `Status: ${String(invoice.status || "unpaid").toUpperCase()}`,
     ];
 
-    if (invoice.status === "paid") {
+    if (invoice.status === "paid" || invoice.status === "refunded") {
         lines.push(`Payment Method: ${String(invoice.paymentMethod || "online").toUpperCase()}`);
+        if (invoice.paymentRef) {
+            lines.push(`Transaction Ref: ${invoice.paymentRef}`);
+        }
         if (invoice.paidAt) {
             lines.push(`Paid At: ${new Date(invoice.paidAt).toLocaleString()}`);
+        }
+    }
+    if (invoice.status === "refunded") {
+        if (invoice.refundRef) {
+            lines.push(`Refund Ref: ${invoice.refundRef}`);
+        }
+        if (invoice.refundedAt) {
+            lines.push(`Refunded At: ${new Date(invoice.refundedAt).toLocaleString()}`);
         }
     }
 

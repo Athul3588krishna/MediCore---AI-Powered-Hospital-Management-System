@@ -15,6 +15,7 @@ const labReportSchema = new mongoose.Schema(
         title: { type: String, required: true, trim: true },
         fileUrl: { type: String, trim: true },
         notes: { type: String, trim: true },
+        uploadedBy: { type: String, enum: ["doctor", "admin", "patient"], default: "doctor" },
         uploadedAt: { type: Date, default: Date.now },
     },
     { _id: false }
@@ -51,5 +52,9 @@ const medicalRecordSchema = new mongoose.Schema(
     },
     { timestamps: true }
 );
+
+medicalRecordSchema.index({ patient: 1, createdAt: -1 });
+medicalRecordSchema.index({ doctor: 1, createdAt: -1 });
+medicalRecordSchema.index({ appointment: 1 });
 
 module.exports = mongoose.model("MedicalRecord", medicalRecordSchema);

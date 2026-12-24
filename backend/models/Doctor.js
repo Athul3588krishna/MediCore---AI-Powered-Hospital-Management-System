@@ -30,6 +30,10 @@ const doctorSchema = new mongoose.Schema(
             type: String,
             trim: true,
         },
+        licenseNumber: {
+            type: String,
+            trim: true,
+        },
         experienceYears: {
             type: Number,
             default: 0,
@@ -53,9 +57,17 @@ const doctorSchema = new mongoose.Schema(
             type: Boolean,
             default: false,
         },
+        slotDurationMinutes: {
+            type: Number,
+            default: 60,
+            min: 10,
+            max: 180,
+        },
         blockedDates: [{ type: String, trim: true }],
     },
     { timestamps: true }
 );
+
+doctorSchema.index({ isVerified: 1, isAvailable: 1, specialization: 1 });
 
 module.exports = mongoose.model("Doctor", doctorSchema);

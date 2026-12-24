@@ -735,4 +735,574 @@ describe("MediCore Backend API", () => {
         });
         assert.equal(unbookedAiRes.status, 403);
     });
+
+    it("Security & integrity hardening: verified-doctor gate, CRM scoping, WS ticket, headers, upload magic bytes, consultation idempotency, reschedule checks, and status transitions", async () => {
+        const { hasMagicSignature } = require("../middleware/uploadMiddleware");
+        const { isRecipientAllowed, consumeWsTicket } = require("../utils/realtimeHub");
+        const { localTriageFallback } = require("../services/aiClient");
+
+        // 1. Security headers present & x-powered-by disabled
+        const healthRes = await fetch(`${baseUrl}/api/health`);
+        assert.equal(healthRes.headers.get("x-content-type-options"), "nosniff");
+        assert.equal(healthRes.headers.get("x-frame-options"), "DENY");
+        assert.equal(healthRes.headers.get("x-powered-by"), null);
+
+        // 2. Unverified doctor blocked from hospital-wide CRM leads & AI KB uploads
+        stub(User, "findById", async (id) => usersById[id] || null);
+        stub(Doctor, "findOne", async () => ({ _id: DOCTOR_PROFILE_ID, isVerified: false }));
+
+        const unverifiedLeads = await fetch(`${baseUrl}/api/crm/leads`, {
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(unverifiedLeads.status, 403);
+
+        const unverifiedAiDel = await fetch(`${baseUrl}/api/ai/documents/builtin-doc`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(unverifiedAiDel.status, 403);
+
+        // 3. Verified doctor scoped on follow-up updates & ticket replies
+        stub(Doctor, "findOne", async () => ({ _id: DOCTOR_PROFILE_ID, isVerified: true }));
+        stub(Appointment, "find", () => ({
+            select: async () => [{ patient: PATIENT_PROFILE_ID }],
+        }));
+        stub(FollowUp, "findById", async () => ({
+            _id: "507f1f77bcf86cd799439099",
+            patient: OTHER_PATIENT_PROFILE_ID,
+            doctor: "507f1f77bcf86cd799439088",
+            save: async function () { return this; },
+        }));
+        const crossDocFollowUp = await fetch(`${baseUrl}/api/crm/followups/507f1f77bcf86cd799439099`, {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ status: "completed" }),
+        });
+        assert.equal(crossDocFollowUp.status, 403);
+
+        stub(Ticket, "findById", async () => ({
+            _id: TICKET_ID,
+            user: OTHER_PATIENT_USER_ID,
+            patient: OTHER_PATIENT_PROFILE_ID,
+            replies: [],
+            save: async function () { return this; },
+        }));
+        const crossDocReply = await fetch(`${baseUrl}/api/crm/tickets/${TICKET_ID}/reply`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ message: "Unauthorized reply" }),
+        });
+        assert.equal(crossDocReply.status, 403);
+
+        // 4. Short-lived single-use WS ticket & scoped broadcast recipients
+        const ticketRes = await fetch(`${baseUrl}/api/auth/ws-ticket`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}` },
+        });
+        assert.equal(ticketRes.status, 200);
+        const { ticket } = await ticketRes.json();
+        assert.ok(ticket && ticket.length >= 32);
+        const consumed = consumeWsTicket(ticket);
+        assert.equal(consumed.userId, PATIENT_USER_ID);
+        assert.equal(consumeWsTicket(ticket), null);
+
+        assert.equal(isRecipientAllowed({ userId: OTHER_PATIENT_USER_ID, role: "patient" }, { roles: ["admin"], userIds: [PATIENT_USER_ID] }), false);
+        assert.equal(isRecipientAllowed({ userId: PATIENT_USER_ID, role: "patient" }, { roles: ["admin"], userIds: [PATIENT_USER_ID] }), true);
+        assert.equal(isRecipientAllowed({ userId: ADMIN_USER_ID, role: "admin" }, { roles: ["admin"], userIds: [PATIENT_USER_ID] }), true);
+
+        // 5. Magic-byte validation rejects disguised executables/HTML
+        assert.equal(hasMagicSignature(".pdf", Buffer.from("<html>not a pdf</html>")), false);
+        assert.equal(hasMagicSignature(".pdf", Buffer.from("%PDF-1.4\n...")), true);
+        assert.equal(hasMagicSignature(".txt", Buffer.from([0x68, 0x00, 0x69])), false);
+
+        // 6. Word-boundary triage avoids substring false positive ("ear" inside "heart")
+        const heartTriage = localTriageFallback("mild heart pain");
+        assert.ok(heartTriage.recommended_departments.includes("Cardiology"));
+        assert.ok(!heartTriage.recommended_departments.includes("ENT"));
+
+        // 7. Re-completing an already completed consultation returns 409 (idempotent guard)
+        stub(Appointment, "findById", async () => ({
+            _id: APPT_ID,
+            patient: PATIENT_PROFILE_ID,
+            doctor: DOCTOR_PROFILE_ID,
+            status: "completed",
+        }));
+        const dupComplete = await fetch(`${baseUrl}/api/appointments/${APPT_ID}/complete-consultation`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ diagnosis: "Duplicate" }),
+        });
+        assert.equal(dupComplete.status, 409);
+
+        // 8. Reschedule rejects leave/blocked dates & status machine blocks completed -> pending
+        const reopenRes = await fetch(`${baseUrl}/api/appointments/${APPT_ID}`, {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ status: "pending" }),
+        });
+        assert.equal(reopenRes.status, 400);
+
+        stub(Appointment, "findById", async () => ({
+            _id: APPT_ID,
+            patient: PATIENT_PROFILE_ID,
+            doctor: DOCTOR_PROFILE_ID,
+            status: "confirmed",
+            date: new Date("2027-01-04"),
+            slotDateKey: "2027-01-04",
+        }));
+        stub(Doctor, "findById", async () => ({
+            _id: DOCTOR_PROFILE_ID,
+            isAvailable: true,
+            isVerified: true,
+            blockedDates: ["2027-01-05"],
+            availability: [{ day: "Tuesday", startTime: "09:00", endTime: "12:00" }],
+        }));
+        const blockedReschedule = await fetch(`${baseUrl}/api/appointments/${APPT_ID}/reschedule`, {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ date: "2027-01-05", timeSlot: "09:00 AM" }),
+        });
+        assert.equal(blockedReschedule.status, 400);
+
+        // 9. Lab report rejects unsafe javascript:/http: fileUrl
+        stub(MedicalRecord, "findById", async () => ({
+            _id: RECORD_ID,
+            patient: PATIENT_PROFILE_ID,
+            doctor: DOCTOR_PROFILE_ID,
+            labReports: [],
+        }));
+        const unsafeUrlRes = await fetch(`${baseUrl}/api/records/${RECORD_ID}/lab-reports`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ title: "XSS", fileUrl: "javascript:alert(1)" }),
+        });
+        assert.equal(unsafeUrlRes.status, 400);
+
+        // 10. Lead query operator / invalid status rejected
+        const badLeadFilter = await fetch(`${baseUrl}/api/crm/leads?status=bogus`, {
+            headers: { Authorization: `Bearer ${makeToken(ADMIN_USER_ID)}` },
+        });
+        assert.equal(badLeadFilter.status, 400);
+    });
+
+    it("Real-world hospital RBAC: separates clinical, billing, governance, and CRM lead permissions", async () => {
+        stub(User, "findById", async (id) => usersById[id] || null);
+        stub(Doctor, "findOne", async () => ({ _id: DOCTOR_PROFILE_ID, isVerified: true }));
+
+        // Admin cannot create/edit clinical diagnoses or trigger doctor AI clinical briefing
+        const adminCreateRecord = await fetch(`${baseUrl}/api/records`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(ADMIN_USER_ID)}`,
+            },
+            body: JSON.stringify({ patientId: PATIENT_PROFILE_ID, doctorId: DOCTOR_PROFILE_ID, diagnosis: "Flu" }),
+        });
+        assert.equal(adminCreateRecord.status, 403);
+
+        const adminAiSummary = await fetch(`${baseUrl}/api/ai/summarize-patient/${PATIENT_PROFILE_ID}`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${makeToken(ADMIN_USER_ID)}` },
+        });
+        assert.equal(adminAiSummary.status, 403);
+
+        const adminCompleteConsult = await fetch(`${baseUrl}/api/appointments/${APPT_ID}/complete-consultation`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(ADMIN_USER_ID)}`,
+            },
+            body: JSON.stringify({ diagnosis: "Unauthorized" }),
+        });
+        assert.equal(adminCompleteConsult.status, 403);
+
+        // Verified doctor cannot access CRM leads, manage AI KB docs, or manually create/settle/cancel invoices
+        const doctorLeads = await fetch(`${baseUrl}/api/crm/leads`, {
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(doctorLeads.status, 403);
+
+        const doctorDelAiDoc = await fetch(`${baseUrl}/api/ai/documents/builtin-doc`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(doctorDelAiDoc.status, 403);
+
+        const doctorCreateInv = await fetch(`${baseUrl}/api/invoices`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ patientId: PATIENT_PROFILE_ID, items: [{ description: "Fee", amount: 500 }] }),
+        });
+        assert.equal(doctorCreateInv.status, 403);
+
+        const doctorCancelInv = await fetch(`${baseUrl}/api/invoices/${INVOICE_ID}/cancel`, {
+            method: "PATCH",
+            headers: { Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}` },
+        });
+        assert.equal(doctorCancelInv.status, 403);
+
+        stub(Invoice, "findById", async () => ({
+            _id: INVOICE_ID,
+            patient: PATIENT_PROFILE_ID,
+            status: "unpaid",
+            totalAmount: 500,
+        }));
+        const doctorPayInv = await fetch(`${baseUrl}/api/invoices/${INVOICE_ID}/pay`, {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ paymentMethod: "cash" }),
+        });
+        assert.equal(doctorPayInv.status, 403);
+
+        // Verified doctor cannot self-modify fee, specialization, or licenseNumber
+        stub(Doctor, "findById", async () => ({
+            _id: DOCTOR_PROFILE_ID,
+            user: DOCTOR_USER_ID,
+            isVerified: true,
+            specialization: "Cardiology",
+            consultationFee: 800,
+            licenseNumber: "TCMC-1001",
+            save: async function () { return this; },
+            populate: async function () { return this; },
+        }));
+        const selfFeeChange = await fetch(`${baseUrl}/api/doctors/${DOCTOR_PROFILE_ID}`, {
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ consultationFee: 50000 }),
+        });
+        assert.equal(selfFeeChange.status, 403);
+    });
+
+    it("Upgrades: Admin doctor edit, Forgot/Reset Password, Notifications, Patient external lab upload, and Prepaid video non-duplication", async () => {
+        const Notification = require("../models/Notification");
+        stub(User, "findById", async (id) => usersById[id] || null);
+
+        // 1. Admin can update doctor's fee, specialization, and licenseNumber
+        let savedDoc = null;
+        stub(Doctor, "findById", async () => ({
+            _id: DOCTOR_PROFILE_ID,
+            user: DOCTOR_USER_ID,
+            isVerified: true,
+            specialization: "Cardiology",
+            consultationFee: 800,
+            licenseNumber: "TCMC-1001",
+            blockedDates: [],
+            save: async function () {
+                savedDoc = {
+                    specialization: this.specialization,
+                    consultationFee: this.consultationFee,
+                    licenseNumber: this.licenseNumber,
+                };
+                return this;
+            },
+            populate: async function () { return this; },
+        }));
+        const adminEditDoc = await fetch(`${baseUrl}/api/doctors/${DOCTOR_PROFILE_ID}`, {
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(ADMIN_USER_ID)}`,
+            },
+            body: JSON.stringify({
+                specialization: "Interventional Cardiology",
+                licenseNumber: "TCMC-99999",
+                consultationFee: 1200,
+            }),
+        });
+        assert.equal(adminEditDoc.status, 200);
+        assert.deepEqual(savedDoc, {
+            specialization: "Interventional Cardiology",
+            consultationFee: 1200,
+            licenseNumber: "TCMC-99999",
+        });
+
+        // 2. Forgot Password + Reset Password flow with single-use SHA-256 token
+        let storedHash = null;
+        let resetUserSaved = null;
+        stub(User, "findOne", (query) => {
+            if (query.email === "rahul@test.com") {
+                return {
+                    _id: PATIENT_USER_ID,
+                    email: "rahul@test.com",
+                    role: "patient",
+                    isActive: true,
+                    save: async function () {
+                        storedHash = this.resetPasswordTokenHash;
+                        return this;
+                    },
+                };
+            }
+            return {
+                select: async () => {
+                    if (query.resetPasswordTokenHash && query.resetPasswordTokenHash === storedHash) {
+                        return {
+                            _id: PATIENT_USER_ID,
+                            role: "patient",
+                            resetPasswordTokenHash: storedHash,
+                            resetPasswordExpiresAt: new Date(Date.now() + 60000),
+                            save: async function () {
+                                resetUserSaved = this;
+                                storedHash = this.resetPasswordTokenHash;
+                                return this;
+                            },
+                        };
+                    }
+                    return null;
+                },
+            };
+        });
+        const forgotRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "rahul@test.com" }),
+        });
+        assert.equal(forgotRes.status, 200);
+        const forgotBody = await forgotRes.json();
+        assert.ok(forgotBody.demoResetToken && storedHash);
+        assert.notEqual(forgotBody.demoResetToken, storedHash);
+
+        const resetRes = await fetch(`${baseUrl}/api/auth/reset-password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: forgotBody.demoResetToken, password: "NewPassword@123" }),
+        });
+        assert.equal(resetRes.status, 200);
+        assert.equal(resetUserSaved.resetPasswordTokenHash, undefined);
+
+        const reuseRes = await fetch(`${baseUrl}/api/auth/reset-password`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: forgotBody.demoResetToken, password: "AnotherPassword@123" }),
+        });
+        assert.equal(reuseRes.status, 400);
+
+        // 3. Notification ownership check
+        stub(Notification, "findById", async () => ({
+            _id: "507f1f77bcf86cd7994390aa",
+            recipient: OTHER_PATIENT_USER_ID,
+            read: false,
+            save: async function () { return this; },
+        }));
+        const forbiddenNotif = await fetch(`${baseUrl}/api/notifications/507f1f77bcf86cd7994390aa/read`, {
+            method: "PATCH",
+            headers: { Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}` },
+        });
+        assert.equal(forbiddenNotif.status, 403);
+
+        // 4. Patient can attach external report only to own medical record, tagged uploadedBy: "patient"
+        stub(Patient, "findOne", async () => ({ _id: PATIENT_PROFILE_ID }));
+        let pushedReport = null;
+        stub(MedicalRecord, "findById", async () => ({
+            _id: RECORD_ID,
+            patient: PATIENT_PROFILE_ID,
+            doctor: DOCTOR_PROFILE_ID,
+            labReports: [],
+            save: async function () {
+                pushedReport = this.labReports[0];
+                return this;
+            },
+            populate: async function () { return this; },
+        }));
+        const patUploadRes = await fetch(`${baseUrl}/api/records/${RECORD_ID}/lab-reports`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}`,
+            },
+            body: JSON.stringify({
+                title: "External Blood CBC",
+                fileUrl: "https://example.com/cbc.pdf",
+                notes: "Outside lab",
+            }),
+        });
+        assert.equal(patUploadRes.status, 201);
+        assert.equal(pushedReport.uploadedBy, "patient");
+
+        stub(MedicalRecord, "findById", async () => ({
+            _id: RECORD_ID,
+            patient: OTHER_PATIENT_PROFILE_ID,
+            doctor: DOCTOR_PROFILE_ID,
+            labReports: [],
+        }));
+        const crossPatUpload = await fetch(`${baseUrl}/api/records/${RECORD_ID}/lab-reports`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}`,
+            },
+            body: JSON.stringify({ title: "Nope", fileUrl: "https://example.com/x.pdf" }),
+        });
+        assert.equal(crossPatUpload.status, 403);
+
+        // 5. Completing a prepaid video consultation does not double-create a consultation invoice
+        stub(Doctor, "findOne", async () => ({ _id: DOCTOR_PROFILE_ID, isVerified: true }));
+        stub(Doctor, "findById", () => ({
+            populate: async () => ({
+                _id: DOCTOR_PROFILE_ID,
+                specialization: "Cardiology",
+                consultationFee: 800,
+                user: { name: "Dr. Nair" },
+            }),
+        }));
+        stub(Appointment, "findById", async () => ({
+            _id: APPT_ID,
+            patient: PATIENT_PROFILE_ID,
+            doctor: DOCTOR_PROFILE_ID,
+            visitType: "video",
+            prepaidInvoice: INVOICE_ID,
+            isPrepaid: true,
+            status: "confirmed",
+            save: async function () { return this; },
+            populate: async function () { return this; },
+        }));
+        stub(MedicalRecord, "create", async (p) => ({ _id: RECORD_ID, ...p }));
+        let invoiceCreatedCount = 0;
+        stub(Invoice, "create", async (p) => {
+            invoiceCreatedCount += 1;
+            return { _id: INVOICE_ID, ...p };
+        });
+        const prepaidComplete = await fetch(`${baseUrl}/api/appointments/${APPT_ID}/complete-consultation`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(DOCTOR_USER_ID)}`,
+            },
+            body: JSON.stringify({ diagnosis: "Follow-up ok", autoInvoice: true }),
+        });
+        assert.equal(prepaidComplete.status, 200);
+        const prepaidBody = await prepaidComplete.json();
+        assert.equal(prepaidBody.invoice, null);
+        assert.equal(invoiceCreatedCount, 0);
+    });
+
+    it("Refunds, paymentRef PDF receipts, cancellationReason, and in-app change-password work end-to-end", async () => {
+        const { generateInvoicePdf } = require("../utils/pdfGenerator");
+        stub(User, "findById", (id) => {
+            const baseUser = usersById[id] || null;
+            return {
+                ...baseUser,
+                select: async () =>
+                    baseUser
+                        ? {
+                              ...baseUser,
+                              comparePassword: async (pw) => pw === "OldPass@123",
+                              save: async function () { return this; },
+                          }
+                        : null,
+            };
+        });
+
+        // 1. Change password rejects wrong current password & accepts correct one
+        const wrongPw = await fetch(`${baseUrl}/api/auth/change-password`, {
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}`,
+            },
+            body: JSON.stringify({ currentPassword: "Wrong", newPassword: "NewPassword@123" }),
+        });
+        assert.equal(wrongPw.status, 401);
+
+        const goodPw = await fetch(`${baseUrl}/api/auth/change-password`, {
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}`,
+            },
+            body: JSON.stringify({ currentPassword: "OldPass@123", newPassword: "NewPassword@123" }),
+        });
+        assert.equal(goodPw.status, 200);
+
+        // 2. Cancelling a paid prepaid video appointment auto-refunds invoice & saves cancellationReason
+        stub(Patient, "findOne", async () => ({ _id: PATIENT_PROFILE_ID }));
+        let savedAppt = null;
+        let savedInv = null;
+        stub(Appointment, "findById", async () => ({
+            _id: APPT_ID,
+            patient: PATIENT_PROFILE_ID,
+            doctor: DOCTOR_PROFILE_ID,
+            visitType: "video",
+            prepaidInvoice: INVOICE_ID,
+            isPrepaid: true,
+            status: "confirmed",
+            slotDateKey: "2027-01-10",
+            timeSlot: "10:00 AM",
+            save: async function () {
+                savedAppt = { status: this.status, isPrepaid: this.isPrepaid, cancellationReason: this.cancellationReason };
+                return this;
+            },
+            populate: async function () { return this; },
+        }));
+        stub(Invoice, "findById", async () => ({
+            _id: INVOICE_ID,
+            patient: PATIENT_PROFILE_ID,
+            status: "paid",
+            totalAmount: 800,
+            invoiceNumber: "INV-2026-0042",
+            paymentMethod: "card",
+            paymentRef: "TXN-123456-ABCD",
+            save: async function () {
+                savedInv = { status: this.status, refundRef: this.refundRef };
+                return this;
+            },
+        }));
+
+        const cancelVideoRes = await fetch(`${baseUrl}/api/appointments/${APPT_ID}`, {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${makeToken(PATIENT_USER_ID)}`,
+            },
+            body: JSON.stringify({ status: "cancelled", cancellationReason: "Travel conflict" }),
+        });
+        assert.equal(cancelVideoRes.status, 200);
+        assert.equal(savedAppt.cancellationReason, "Travel conflict");
+        assert.equal(savedAppt.isPrepaid, false);
+        assert.equal(savedInv.status, "refunded");
+        assert.ok(savedInv.refundRef && savedInv.refundRef.startsWith("REF-"));
+
+        // 3. PDF receipt renders invoiceNumber, paymentRef, and refundRef
+        const pdfText = generateInvoicePdf({
+            _id: INVOICE_ID,
+            invoiceNumber: "INV-2026-0042",
+            status: "refunded",
+            paymentMethod: "card",
+            paymentRef: "TXN-123456-ABCD",
+            refundRef: "REF-654321-WXYZ",
+            refundedAt: new Date(),
+            totalAmount: 800,
+            items: [{ description: "Video Consultation", amount: 800 }],
+            patient: { user: { name: "Rahul", email: "rahul@test.com" } },
+        }).toString("utf8");
+        assert.ok(pdfText.includes("INV-2026-0042"));
+        assert.ok(pdfText.includes("TXN-123456-ABCD"));
+        assert.ok(pdfText.includes("REF-654321-WXYZ"));
+    });
 });

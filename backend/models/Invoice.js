@@ -30,12 +30,34 @@ const invoiceSchema = new mongoose.Schema(
         },
         status: {
             type: String,
-            enum: ["unpaid", "paid", "cancelled"],
+            enum: ["unpaid", "paid", "cancelled", "refunded"],
             default: "unpaid",
         },
         paymentMethod: {
             type: String,
             enum: ["cash", "card", "upi", "insurance", "online"],
+        },
+        paymentRef: {
+            type: String,
+            trim: true,
+        },
+        refundRef: {
+            type: String,
+            trim: true,
+        },
+        refundedAt: {
+            type: Date,
+        },
+        invoiceNumber: {
+            type: String,
+            trim: true,
+            unique: true,
+            sparse: true,
+        },
+        currency: {
+            type: String,
+            default: "INR",
+            trim: true,
         },
         paidAt: {
             type: Date,
@@ -43,5 +65,8 @@ const invoiceSchema = new mongoose.Schema(
     },
     { timestamps: true }
 );
+
+invoiceSchema.index({ patient: 1, status: 1, createdAt: -1 });
+invoiceSchema.index({ appointment: 1 });
 
 module.exports = mongoose.model("Invoice", invoiceSchema);

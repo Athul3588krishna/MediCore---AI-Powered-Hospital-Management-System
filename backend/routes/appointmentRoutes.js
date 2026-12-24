@@ -8,7 +8,7 @@ const {
     rescheduleAppointment,
     completeConsultation,
 } = require("../controllers/appointmentController");
-const { protect, authorize } = require("../middleware/authMiddleware");
+const { protect, authorize, requireVerifiedDoctor } = require("../middleware/authMiddleware");
 
 const router = express.Router();
 
@@ -19,6 +19,6 @@ router.post("/", createAppointment);
 router.get("/", getAppointments);
 router.patch("/:id", updateAppointmentStatus);
 router.patch("/:id/reschedule", rescheduleAppointment);
-router.post("/:id/complete-consultation", authorize("doctor", "admin"), completeConsultation);
+router.post("/:id/complete-consultation", authorize("doctor"), requireVerifiedDoctor, completeConsultation);
 
 module.exports = router;

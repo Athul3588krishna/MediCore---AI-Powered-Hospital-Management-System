@@ -22,6 +22,10 @@ const upsertUser = async ({ name, email, password, role, phone }) => {
 };
 
 const runSeed = async () => {
+    if (process.env.NODE_ENV === "production" && process.env.ALLOW_PROD_SEED !== "true") {
+        console.error("Refusing to run demo seed script in production. Set ALLOW_PROD_SEED=true to override.");
+        process.exit(1);
+    }
     if (!process.env.MONGO_URI) {
         console.error("MONGO_URI is required to run seed.");
         process.exit(1);
@@ -43,6 +47,7 @@ const runSeed = async () => {
             email: "ananya.nair@medicore.com",
             phone: "+91 90000 10001",
             specialization: "Cardiology",
+            licenseNumber: "TCMC-41021",
             qualification: "MBBS, MD, DM (Cardiology)",
             experienceYears: 11,
             consultationFee: 800,
@@ -58,6 +63,7 @@ const runSeed = async () => {
             email: "arjun.menon@medicore.com",
             phone: "+91 90000 10002",
             specialization: "Orthopedics",
+            licenseNumber: "TCMC-38912",
             qualification: "MBBS, MS (Orthopedics)",
             experienceYears: 8,
             consultationFee: 650,
@@ -72,6 +78,7 @@ const runSeed = async () => {
             email: "meera.krishnan@medicore.com",
             phone: "+91 90000 10003",
             specialization: "Pediatrics",
+            licenseNumber: "TCMC-42785",
             qualification: "MBBS, MD (Pediatrics)",
             experienceYears: 9,
             consultationFee: 550,
@@ -86,6 +93,7 @@ const runSeed = async () => {
             email: "rohan.verma@medicore.com",
             phone: "+91 90000 10004",
             specialization: "General Medicine",
+            licenseNumber: "TCMC-44109",
             qualification: "MBBS, MD (Internal Medicine)",
             experienceYears: 6,
             consultationFee: 450,
@@ -102,6 +110,7 @@ const runSeed = async () => {
             email: "karthik.pillai@medicore.com",
             phone: "+91 90000 10005",
             specialization: "Dermatology",
+            licenseNumber: "TCMC-49822",
             qualification: "MBBS, MD (Dermatology)",
             experienceYears: 4,
             consultationFee: 500,
@@ -125,6 +134,7 @@ const runSeed = async () => {
             doctor = await Doctor.create({
                 user: user._id,
                 specialization: item.specialization,
+                licenseNumber: item.licenseNumber,
                 qualification: item.qualification,
                 experienceYears: item.experienceYears,
                 consultationFee: item.consultationFee,
@@ -133,6 +143,9 @@ const runSeed = async () => {
                 isAvailable: true,
                 isVerified: item.isVerified !== undefined ? item.isVerified : true,
             });
+        } else if (!doctor.licenseNumber && item.licenseNumber) {
+            doctor.licenseNumber = item.licenseNumber;
+            await doctor.save();
         }
         doctors.push(doctor);
     }

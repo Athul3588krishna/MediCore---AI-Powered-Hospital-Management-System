@@ -1,13 +1,25 @@
+const crypto = require("crypto");
 const Invoice = require("../models/Invoice");
 const Patient = require("../models/Patient");
+const Appointment = require("../models/Appointment");
+const { nextSequence } = require("../models/Counter");
 const { assertValidObjectId } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
+const { notifyUsers } = require("../utils/notifier");
 const { generateInvoicePdf } = require("../utils/pdfGenerator");
 const { broadcastEvent } = require("../utils/realtimeHub");
 const { getDoctorBookedPatientIds, assertDoctorHasPatientBooking } = require("../utils/doctorScope");
 
 const VALID_PAYMENT_METHODS = ["cash", "card", "upi", "insurance", "online"];
 const PATIENT_PAYMENT_METHODS = ["card", "upi", "online"];
+
+const buildInvoiceTargets = (invoice, actorUserId) => {
+    const patientUserId = invoice?.patient?.user?._id || invoice?.patient?.user;
+    const userIds = [patientUserId, actorUserId]
+        .filter((id) => id && typeof id !== "object")
+        .map(String);
+    return { roles: ["admin"], userIds };
+};
 
 /**
  * Generate a new invoice (admin/doctor only).
@@ -34,20 +46,37 @@ const createInvoice = async (req, res) => {
 
     const sanitizedItems = items.map((item) => ({
         description: String(item.description || "").trim(),
-        amount: Number(item.amount),
+        amount: Math.round(Number(item.amount) * 100) / 100,
     }));
 
-    if (sanitizedItems.some((item) => !item.description || Number.isNaN(item.amount) || item.amount < 0)) {
+    if (
+        sanitizedItems.some(
+            (item) => !item.description || !Number.isFinite(item.amount) || item.amount < 0
+        )
+    ) {
         return res.status(400).json({ message: "Each billing item requires a description and non-negative amount" });
     }
 
-    const totalAmount = sanitizedItems.reduce((sum, item) => sum + item.amount, 0);
+    const totalPaise = sanitizedItems.reduce((sum, item) => sum + Math.round(item.amount * 100), 0);
+    const totalAmount = totalPaise / 100;
+
+    let invoiceNumber;
+    if (Invoice.db?.readyState === 1) {
+        try {
+            const year = new Date().getFullYear();
+            const seq = await nextSequence(`invoice:${year}`);
+            invoiceNumber = `INV-${year}-${String(seq).padStart(4, "0")}`;
+        } catch {
+            // Optional if counter unavailable
+        }
+    }
 
     const invoice = await Invoice.create({
         patient: patientId,
         appointment: appointmentId || undefined,
         items: sanitizedItems,
         totalAmount,
+        ...(invoiceNumber ? { invoiceNumber } : {}),
     });
 
     await invoice.populate([
@@ -62,7 +91,7 @@ const createInvoice = async (req, res) => {
         resourceId: invoice._id,
         details: `Total Rs.${totalAmount}`,
     });
-    broadcastEvent("invoice:updated", { invoiceId: String(invoice._id) });
+    broadcastEvent("invoice:updated", { invoiceId: String(invoice._id) }, buildInvoiceTargets(invoice, req.user._id));
 
     res.status(201).json(invoice);
 };
@@ -105,8 +134,8 @@ const payInvoice = async (req, res) => {
         if (!patient || invoice.patient.toString() !== patient._id.toString()) {
             return res.status(403).json({ message: "Forbidden: cannot pay another patient's invoice" });
         }
-    } else if (req.user.role === "doctor") {
-        await assertDoctorHasPatientBooking(req.user._id, invoice.patient);
+    } else if (req.user.role !== "admin") {
+        return res.status(403).json({ message: "Only patients (online) or billing administrators can settle invoices" });
     }
 
     if (invoice.status === "paid") {
@@ -124,14 +153,27 @@ const payInvoice = async (req, res) => {
         return res.status(403).json({ message: "Patients can only settle invoices via UPI, Card, or Online payment" });
     }
 
+    const rawRef = typeof req.body.paymentRef === "string" ? req.body.paymentRef.trim() : "";
+    const paymentRef = /^[a-zA-Z0-9_-]{4,64}$/.test(rawRef)
+        ? rawRef
+        : `TXN-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+
     invoice.status = "paid";
     invoice.paymentMethod = paymentMethod;
+    invoice.paymentRef = paymentRef;
     invoice.paidAt = new Date();
     await invoice.save();
 
+    if (invoice.appointment && Appointment.db?.readyState === 1) {
+        await Appointment.updateOne(
+            { _id: invoice.appointment, visitType: "video" },
+            { $set: { isPrepaid: true } }
+        ).catch(() => {});
+    }
+
     await invoice.populate([
         { path: "patient", populate: { path: "user", select: "name email" } },
-        { path: "appointment", select: "date timeSlot status" },
+        { path: "appointment", select: "date timeSlot status visitType" },
     ]);
 
     await recordAudit({
@@ -141,7 +183,20 @@ const payInvoice = async (req, res) => {
         resourceId: invoice._id,
         details: `Paid via ${paymentMethod}`,
     });
-    broadcastEvent("invoice:updated", { invoiceId: String(invoice._id), status: "paid" });
+    const invTargets = buildInvoiceTargets(invoice, req.user._id);
+    broadcastEvent("invoice:updated", { invoiceId: String(invoice._id), status: "paid" }, invTargets);
+    if (invoice.appointment) {
+        broadcastEvent("queue:updated", { appointmentId: String(invoice.appointment._id || invoice.appointment) }, invTargets);
+    }
+    if (invoice.patient?.user?._id) {
+        await notifyUsers({
+            userIds: [invoice.patient.user._id],
+            type: "invoice_paid",
+            title: "Payment Confirmed",
+            message: `Invoice ${invoice.invoiceNumber || String(invoice._id).slice(-8)} (Rs.${invoice.totalAmount}) settled via ${paymentMethod.toUpperCase()}.`,
+            link: invoice.appointment?.visitType === "video" ? "/appointments" : "/billing",
+        });
+    }
 
     res.json(invoice);
 };
@@ -175,7 +230,11 @@ const cancelInvoice = async (req, res) => {
         resourceType: "Invoice",
         resourceId: invoice._id,
     });
-    broadcastEvent("invoice:updated", { invoiceId: String(invoice._id), status: "cancelled" });
+    broadcastEvent(
+        "invoice:updated",
+        { invoiceId: String(invoice._id), status: "cancelled" },
+        buildInvoiceTargets(invoice, req.user._id)
+    );
 
     res.json(invoice);
 };

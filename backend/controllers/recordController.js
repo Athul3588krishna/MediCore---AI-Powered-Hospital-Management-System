@@ -5,10 +5,24 @@ const Doctor = require("../models/Doctor");
 const Patient = require("../models/Patient");
 const { assertValidObjectId } = require("../utils/validators");
 const { recordAudit } = require("../utils/auditLogger");
+const { notifyUsers } = require("../utils/notifier");
 const { generatePrescriptionPdf } = require("../utils/pdfGenerator");
 const { assertDoctorHasPatientBooking } = require("../utils/doctorScope");
+const { cleanupDiskFile } = require("../middleware/uploadMiddleware");
 
 const LAB_REPORTS_DIR = path.resolve(__dirname, "..", "uploads", "lab-reports");
+
+const isSafeLabFileUrl = (value) => {
+    if (!value) return true;
+    const str = String(value).trim();
+    if (str.startsWith("/uploads/lab-reports/") && !str.includes("..")) return true;
+    try {
+        const parsed = new URL(str);
+        return parsed.protocol === "https:";
+    } catch {
+        return false;
+    }
+};
 
 const populateRecord = (queryOrDoc) =>
     queryOrDoc
@@ -115,11 +129,7 @@ const updateRecord = async (req, res) => {
         return res.status(404).json({ message: "Medical record not found" });
     }
     if (req.user.role === "doctor") {
-        await assertDoctorHasPatientBooking(req.user._id, record.patient);
-    }
-
-    if (req.user.role === "doctor") {
-        const doctor = await Doctor.findOne({ user: req.user._id });
+        const { doctor } = await assertDoctorHasPatientBooking(req.user._id, record.patient);
         if (!doctor || record.doctor.toString() !== doctor._id.toString()) {
             return res.status(403).json({ message: "Forbidden: cannot edit another doctor's medical record" });
         }
@@ -188,43 +198,81 @@ const getPatientRecords = async (req, res) => {
  * Attach a lab report file (or link) to an existing medical record.
  */
 const addLabReport = async (req, res) => {
-    assertValidObjectId(req.params.id, "medical record ID");
-    const record = await MedicalRecord.findById(req.params.id);
-    if (!record) {
-        return res.status(404).json({ message: "Medical record not found" });
+    try {
+        assertValidObjectId(req.params.id, "medical record ID");
+        const record = await MedicalRecord.findById(req.params.id);
+        if (!record) {
+            cleanupDiskFile(req.file?.path);
+            return res.status(404).json({ message: "Medical record not found" });
+        }
+        if (req.user.role === "patient") {
+            const patient = await Patient.findOne({ user: req.user._id });
+            if (!patient || record.patient.toString() !== patient._id.toString()) {
+                cleanupDiskFile(req.file?.path);
+                return res.status(403).json({ message: "Forbidden: cannot attach reports to another patient's record" });
+            }
+        } else if (req.user.role === "doctor") {
+            await assertDoctorHasPatientBooking(req.user._id, record.patient);
+        }
+
+        const title = (req.body.title && String(req.body.title).trim()) || req.file?.originalname;
+        if (!title) {
+            cleanupDiskFile(req.file?.path);
+            return res.status(400).json({ message: "Lab report title or file is required" });
+        }
+
+        if (!req.file && req.body.fileUrl && !isSafeLabFileUrl(req.body.fileUrl)) {
+            return res.status(400).json({
+                message: "Lab report fileUrl must be an HTTPS URL or a local uploaded report path",
+            });
+        }
+
+        const fileUrl = req.file ? `/uploads/lab-reports/${req.file.filename}` : req.body.fileUrl;
+        record.labReports.push({
+            title: title.slice(0, 200),
+            fileUrl: fileUrl ? String(fileUrl).trim() : undefined,
+            notes: req.body.notes ? String(req.body.notes).trim().slice(0, 1000) : undefined,
+            uploadedBy: req.user.role,
+        });
+
+        await record.save();
+        await record.populate([
+            { path: "patient", populate: { path: "user", select: "name email phone" } },
+            { path: "doctor", populate: { path: "user", select: "name email" } },
+            { path: "appointment", select: "date timeSlot status" },
+        ]);
+
+        if (req.user.role === "patient" && record.doctor?.user?._id) {
+            await notifyUsers({
+                userIds: [record.doctor.user._id],
+                type: "lab_report_uploaded",
+                title: "Patient Uploaded External Report",
+                message: `${record.patient?.user?.name || "A patient"} attached "${title.slice(0, 80)}" to their record.`,
+                link: `/doctor/records?patientId=${record.patient?._id || record.patient}`,
+            });
+        } else if (req.user.role !== "patient" && record.patient?.user?._id) {
+            await notifyUsers({
+                userIds: [record.patient.user._id],
+                type: "lab_report_uploaded",
+                title: "New Lab Report Available",
+                message: `"${title.slice(0, 80)}" was attached to your medical record.`,
+                link: "/records",
+            });
+        }
+
+        await recordAudit({
+            req,
+            action: req.user.role === "patient" ? "PATIENT_UPLOAD_LAB_REPORT" : "UPLOAD_LAB_REPORT",
+            resourceType: "MedicalRecord",
+            resourceId: record._id,
+            details: title,
+        });
+
+        return res.status(201).json(record);
+    } catch (error) {
+        cleanupDiskFile(req.file?.path);
+        throw error;
     }
-    if (req.user.role === "doctor") {
-        await assertDoctorHasPatientBooking(req.user._id, record.patient);
-    }
-
-    const title = (req.body.title && String(req.body.title).trim()) || req.file?.originalname;
-    if (!title) {
-        return res.status(400).json({ message: "Lab report title or file is required" });
-    }
-
-    const fileUrl = req.file ? `/uploads/lab-reports/${req.file.filename}` : req.body.fileUrl;
-    record.labReports.push({
-        title,
-        fileUrl: fileUrl ? String(fileUrl).trim() : undefined,
-        notes: req.body.notes ? String(req.body.notes).trim() : undefined,
-    });
-
-    await record.save();
-    await record.populate([
-        { path: "patient", populate: { path: "user", select: "name email phone" } },
-        { path: "doctor", populate: { path: "user", select: "name email" } },
-        { path: "appointment", select: "date timeSlot status" },
-    ]);
-
-    await recordAudit({
-        req,
-        action: "UPLOAD_LAB_REPORT",
-        resourceType: "MedicalRecord",
-        resourceId: record._id,
-        details: title,
-    });
-
-    res.status(201).json(record);
 };
 
 /**
@@ -258,7 +306,7 @@ const downloadLabReportFile = async (req, res) => {
 
     const safeFileName = path.basename(report.fileUrl);
     const resolvedPath = path.resolve(LAB_REPORTS_DIR, safeFileName);
-    if (!resolvedPath.startsWith(LAB_REPORTS_DIR) || !fs.existsSync(resolvedPath)) {
+    if (!resolvedPath.startsWith(LAB_REPORTS_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
         return res.status(404).json({ message: "Lab report file does not exist on server" });
     }
 
