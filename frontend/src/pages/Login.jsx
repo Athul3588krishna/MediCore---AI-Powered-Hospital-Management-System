@@ -12,7 +12,8 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
 
   if (user) {
-    return <Navigate to={user.role === "doctor" ? "/doctor" : "/dashboard"} replace />;
+    const dest = user.role === "doctor" ? "/doctor" : user.role === "admin" ? "/admin" : "/dashboard";
+    return <Navigate to={dest} replace />;
   }
 
   const handleSubmit = async (e) => {
@@ -20,8 +21,8 @@ export default function Login() {
     setError("");
     setSubmitting(true);
     try {
-      await login(email, password, "main");
-      navigate("/dashboard");
+      const signedIn = await login(email, password, "main");
+      navigate(signedIn?.role === "admin" ? "/admin" : "/dashboard");
     } catch (err) {
       setError(err.response?.data?.message || "Login failed");
     } finally {
@@ -60,7 +61,12 @@ export default function Login() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">Password</label>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="text-sm font-medium text-slate-700">Password</label>
+              <Link to="/forgot-password" className="text-xs font-medium text-teal-700 hover:underline">
+                Forgot password?
+              </Link>
+            </div>
             <input
               type="password"
               required

@@ -11,6 +11,7 @@ export default function DoctorRegister() {
     email: "",
     phone: "",
     specialization: "",
+    licenseNumber: "",
     consultationFee: "500",
     password: "",
   });
@@ -111,6 +112,17 @@ export default function DoctorRegister() {
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
               />
             </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-sm font-medium text-slate-700">Medical License / Reg. Number</label>
+            <input
+              name="licenseNumber"
+              required
+              value={form.licenseNumber}
+              onChange={handleChange}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+              placeholder="e.g., TCMC-12345 / NMC-67890"
+            />
           </div>
           <div>
             <label className="mb-1 block text-sm font-medium text-slate-700">Phone</label>

@@ -17,9 +17,10 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import NotificationBell from "../components/NotificationBell";
 
 const baseNavItems = [
-  { to: "/dashboard", label: "Dashboard", icon: Activity },
+  { to: "/dashboard", label: "Dashboard", icon: Activity, roles: ["patient"] },
   { to: "/admin", label: "Analytics", icon: BarChart3, roles: ["admin"] },
   { to: "/crm", label: "CRM", icon: HeartHandshake, roles: ["admin"] },
   { to: "/doctors", label: "Doctors", icon: Stethoscope },
@@ -37,7 +38,11 @@ export default function MainLayout() {
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const visibleNav = baseNavItems.filter((item) => !item.roles || (user && item.roles.includes(user.role)));
+  const visibleNav = baseNavItems
+    .filter((item) => !item.roles || (user && item.roles.includes(user.role)))
+    .map((item) =>
+      item.to === "/appointments" && user?.role === "admin" ? { ...item, label: "Scheduling" } : item
+    );
 
   const handleLogout = () => {
     logout();
@@ -73,6 +78,7 @@ export default function MainLayout() {
           </nav>
 
           <div className="flex items-center gap-2">
+            {user && <NotificationBell />}
             {user && (
               <span className="hidden text-sm text-slate-600 sm:inline">
                 {user.name}{" "}

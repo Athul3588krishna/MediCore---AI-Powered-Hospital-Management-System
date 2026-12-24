@@ -3,6 +3,18 @@ import api from "../services/api";
 
 const AuthContext = createContext(null);
 
+const clearUserChatHistory = (currentUser) => {
+  try {
+    const userId = currentUser?.id || currentUser?._id;
+    if (userId) {
+      localStorage.removeItem(`medicore_ai_chat_${userId}`);
+    }
+    localStorage.removeItem("medicore_ai_chat_guest");
+  } catch {
+    // ignore storage errors
+  }
+};
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
@@ -16,10 +28,16 @@ export function AuthProvider({ children }) {
   };
 
   useEffect(() => {
+    const handleExpired = () => {
+      setUser(null);
+      setProfile(null);
+    };
+    window.addEventListener("medicore:auth-expired", handleExpired);
+
     const token = localStorage.getItem("medicore_token");
     if (!token) {
       setLoading(false);
-      return;
+      return () => window.removeEventListener("medicore:auth-expired", handleExpired);
     }
 
     refreshAuth()
@@ -29,6 +47,8 @@ export function AuthProvider({ children }) {
         setProfile(null);
       })
       .finally(() => setLoading(false));
+
+    return () => window.removeEventListener("medicore:auth-expired", handleExpired);
   }, []);
 
   const login = async (email, password, portal) => {
@@ -48,6 +68,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    clearUserChatHistory(user);
     localStorage.removeItem("medicore_token");
     setUser(null);
     setProfile(null);

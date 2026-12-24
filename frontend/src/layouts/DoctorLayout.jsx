@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import NotificationBell from "../components/NotificationBell";
 
 const doctorNavItems = [
   { to: "/doctor", label: "Workspace", icon: LayoutDashboard, end: true },
@@ -70,6 +71,7 @@ export default function DoctorLayout() {
           </nav>
 
           <div className="flex items-center gap-2">
+            {user && <NotificationBell dark />}
             {user && (
               <span className="hidden text-sm text-slate-300 sm:inline">
                 {user.name}
