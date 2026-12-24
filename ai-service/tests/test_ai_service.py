@@ -154,3 +154,43 @@ def test_triage_clinical_summary_record_explainer_and_sentiment(tmp_path: Path, 
     assert unauth.status_code == 401
     auth_ok = client.post("/api/ai/triage", json={"symptoms": "fever"}, headers={"X-Internal-Secret": "topsecret-internal"})
     assert auth_ok.status_code == 200
+
+
+def test_word_boundary_triage_magic_bytes_dedup_and_prod_secret(tmp_path: Path, monkeypatch):
+    client = _make_test_client(tmp_path)
+
+    # "ear" inside "heart" must NOT trigger ENT
+    heart_res = client.post("/api/ai/triage", json={"symptoms": "mild heart pain"})
+    assert heart_res.status_code == 200
+    depts = heart_res.json()["recommended_departments"]
+    assert "Cardiology" in depts
+    assert "ENT" not in depts
+
+    # Disguised non-PDF file rejected by magic-byte inspection
+    fake_pdf = client.post(
+        "/api/ai/documents",
+        files={"file": ("fake.pdf", io.BytesIO(b"<html>not a pdf</html>"), "application/pdf")},
+    )
+    assert fake_pdf.status_code == 400
+
+    # Duplicate uploads return the existing document record instead of polluting chunks
+    txt_bytes = b"MediCore Eye Care Clinic operates Monday to Saturday from 9 AM to 5 PM."
+    up1 = client.post("/api/ai/documents", files={"file": ("eye_care.txt", io.BytesIO(txt_bytes), "text/plain")})
+    up2 = client.post("/api/ai/documents", files={"file": ("eye_care_copy.txt", io.BytesIO(txt_bytes), "text/plain")})
+    assert up1.status_code == 201
+    assert up2.status_code == 201
+    assert up1.json()["document"]["doc_id"] == up2.json()["document"]["doc_id"]
+
+    # Oversized upload rejected with 413
+    monkeypatch.setenv("MAX_UPLOAD_BYTES", "2048")
+    big_res = client.post(
+        "/api/ai/documents",
+        files={"file": ("big.txt", io.BytesIO(b"A" * 4096), "text/plain")},
+    )
+    assert big_res.status_code == 413
+
+    # Production mode fails closed when AI_INTERNAL_SECRET is missing
+    monkeypatch.delenv("AI_INTERNAL_SECRET", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    prod_res = client.post("/api/ai/triage", json={"symptoms": "fever"})
+    assert prod_res.status_code == 503

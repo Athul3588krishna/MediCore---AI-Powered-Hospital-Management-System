@@ -5,21 +5,24 @@
       "filename": "admissions_and_billing_policy.md",
       "chunks": 3,
       "builtin": true,
-      "indexed_at": "2026-12-14T09:10:17.783167+00:00"
+      "content_hash": "da935b4d160c566875b652aa",
+      "indexed_at": "2026-12-24T17:34:28.008800+00:00"
     },
     "builtin-departments_and_services": {
       "doc_id": "builtin-departments_and_services",
       "filename": "departments_and_services.md",
       "chunks": 4,
       "builtin": true,
-      "indexed_at": "2026-12-14T09:10:17.785313+00:00"
+      "content_hash": "4db9837957f7f138c672c518",
+      "indexed_at": "2026-12-24T17:34:28.016050+00:00"
     },
     "builtin-hospital_overview_and_timings": {
       "doc_id": "builtin-hospital_overview_and_timings",
       "filename": "hospital_overview_and_timings.md",
       "chunks": 3,
       "builtin": true,
-      "indexed_at": "2026-12-14T09:10:17.787287+00:00"
+      "content_hash": "87c0c98e8a64145b5662a169",
+      "indexed_at": "2026-12-24T17:34:28.023069+00:00"
     }
   },
   "chunks": [
