@@ -34,7 +34,7 @@ The application combines the MERN stack with a Python FastAPI RAG service to pro
 ### 2. Smart Scheduling, Live Queue & Teleconsultation
 - Doctor directory with verified badges, specialization/availability filters, weekly schedules, and leave/blocked dates.
 - Dynamic schedule-synced slot picker with conflict prevention, rescheduling, no-show risk estimation, and sequential OPD token numbers.
-- Real-time OPD queue updates over WebSockets (`/ws`) + SSE (`/api/events/stream`) and integrated Jitsi video teleconsultation rooms.
+- Real-time OPD queue updates over WebSockets (`/ws`) + SSE (`/api/events/stream`) and built-in WebRTC peer-to-peer video teleconsultation rooms.
 
 ### 3. Clinical EMR, Protected Lab Reports & Billing
 - One-click consultation completion (`complete-consultation`) creating linked EMR, itemized consultation invoice, and post-visit follow-up recall.
